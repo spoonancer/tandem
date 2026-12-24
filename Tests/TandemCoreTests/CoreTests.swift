@@ -214,5 +214,20 @@ struct ParsingTests {
         #expect(Transcript.clean(" Thank you.") == "" && Transcript.clean("[Music]") == "")
         #expect(Transcript.clean("Thank you note to Sam") == "Thank you note to Sam")
     }
+    @Test func answersToItsName() {
+        for only in ["Tandem", "tandem.", "Hey Tandem!", "Okay, Tandem", "Tandom.", "Tan dem", " … Tandem?"] { #expect(WakeWord.request(in: only) == "", "\(only)") }
+        #expect(WakeWord.request(in: "Tandem, open my calendar.") == "Open my calendar")
+        #expect(WakeWord.request(in: "hey tandem what's on my screen?") == "What's on my screen")
+    }
+    @Test func ignoresTalkThatIsNotForIt() {
+        for other in ["", "Hey", "We rented a tandem bike", "Random thoughts", "Phantom", "Tan lines", "Ten them", "Hello there", "The Tandem app", "Tandoori", "Tantrum", "!!!"] { #expect(WakeWord.request(in: other) == nil, "\(other)") }
+    }
+    @Test func writesAnswersOutToTheEnd() {
+        var shown = "", steps = 0
+        let answer = String(repeating: "Ça marche 👍🏽. ", count: 40)
+        while shown != answer, steps < 1000 { let next = nextWritten(shown, toward: answer); #expect(answer.hasPrefix(next) && next.count > shown.count); shown = next; steps += 1 }
+        #expect(shown == answer && steps > 20 && steps < 200)
+        #expect(nextWritten("Looking", toward: "It’s done") == "I")  // a different line starts over
+    }
     @Test func readingTimes() { #expect(readingTime("Done.") == 1.5 && readingTime(String(repeating: "word ", count: 200)) == 15) }
 }

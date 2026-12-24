@@ -13,6 +13,27 @@ struct BarView: View {
     private var compact: Bool { session.compact }
 
     var body: some View {
+        VStack(spacing: 10) {
+            bar
+            if compact, !session.written.isEmpty { words.transition(.scale(scale: 0.8, anchor: .top).combined(with: .opacity)) }
+        }
+        .animation(reduceMotion ? nil : Motion.morph, value: session.written.isEmpty)
+        .animation(reduceMotion ? nil : Motion.morph, value: compact)
+        .onHover { session.hovering = $0 }
+    }
+
+    /// Voice mode's answers, written out under the icon.
+    private var words: some View {
+        let short = session.writingTo.count < 38 && !session.writingTo.contains("\n")
+        return Text(session.written).font(.system(size: 15)).lineSpacing(3).lineLimit(18).multilineTextAlignment(short ? .center : .leading)
+            .fixedSize(horizontal: short, vertical: true)
+            .frame(width: short ? nil : 340, alignment: .leading)
+            .padding(.horizontal, 17).padding(.vertical, 12)
+            .modifier(Glass(flat: flat, radius: 21))
+            .accessibilityLabel(session.writingTo)
+    }
+
+    private var bar: some View {
         full
             .opacity(compact ? 0 : 1)
             // Words leave before the bar closes and arrive once there's room for them.
@@ -25,7 +46,6 @@ struct BarView: View {
             .overlay(alignment: .topLeading) { cloud }
             .animation(reduceMotion ? nil : Motion.morph, value: compact)
             .animation(reduceMotion ? nil : Motion.morph, value: session.phase)
-            .onHover { session.hovering = $0 }
             .onAppear { typing = true }
             .onChange(of: session.phase) { _, p in if p == .idle, !compact { typing = true } }
             .onChange(of: compact) { _, c in typing = !c }
@@ -50,7 +70,7 @@ struct BarView: View {
             .accessibilityAction { session.tapIcon() }
             .padding(compact ? 0 : 8)
     }
-    private var iconLabel: String { session.phase == .listening ? "Finish speaking" : compact ? "Open Tandem" : "Shrink to the icon" }
+    private var iconLabel: String { session.talking ? "Stop voice mode" : compact ? "Open Tandem" : "Shrink to the icon" }
 
     private var full: some View {
         VStack(alignment: .leading, spacing: 0) {

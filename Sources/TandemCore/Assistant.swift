@@ -68,8 +68,10 @@ public struct AIChoice: Equatable, Sendable {
     public var effort: Effort
     public var address: String
     public var positions: Positions
-    public init(provider: Provider, model: String, effort: Effort, address: String, positions: Positions = .automatic) {
-        self.provider = provider; self.model = model; self.effort = effort; self.address = address; self.positions = positions
+    /// Claude Code may use an account billed per use.
+    public var billed: Bool
+    public init(provider: Provider, model: String, effort: Effort, address: String, positions: Positions = .automatic, billed: Bool = false) {
+        self.provider = provider; self.model = model; self.effort = effort; self.address = address; self.positions = positions; self.billed = billed
     }
 }
 

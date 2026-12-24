@@ -64,9 +64,10 @@ struct Sway: ViewModifier, Animatable {
 struct Glass: ViewModifier {
     /// Glass can't be drawn off screen, so snapshots use a plain stand-in.
     var flat: Bool
+    var radius: CGFloat = 25
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 25)
+        let shape = RoundedRectangle(cornerRadius: radius)
         if flat {
             content.background(scheme == .dark ? Color(white: 0.13).opacity(0.88) : Color.white.opacity(0.86), in: shape)
                 .overlay(shape.strokeBorder(.white.opacity(scheme == .dark ? 0.16 : 0.7), lineWidth: 0.5))

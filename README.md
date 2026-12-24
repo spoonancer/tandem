@@ -46,7 +46,9 @@ macOS ties permissions to an app's signature. The build signs with a certificate
 | Ollama, LM Studio, your own server | OpenAI-style chat address | Nothing |
 | Gemini, OpenRouter, Grok, Mistral, Groq | API key, kept in the keychain | Billed per use |
 
-Claude Code and Codex run with a clean environment and their own settings folder, so API keys set elsewhere on this Mac are never used. Tandem also refuses to start work if either reports an account that isn't a plan.
+Claude Code and Codex run with a clean environment and their own settings folder, so API keys set elsewhere on this Mac aren't used. By default, Tandem also refuses to start work if either reports an account that isn't a plan.
+
+Claude Code's other ways to sign in work too, if you want them. Turn on **Allow accounts billed per use** in Settings to use a Claude Console account, your own API key or a cloud provider. It's off by default, because each request then costs money.
 
 **Local models** must be able to see pictures and use tools. Settings marks the ones that can't, where the server says so. Give the model a context length of at least 16K; Ollama's default can be smaller, and it silently drops what doesn't fit:
 
@@ -62,7 +64,9 @@ Apple's recognizer works right away. Settings can also download Parakeet v3 (abo
 
 ## The bar
 
-While you speak, Tandem is just its icon, glowing with your voice. Click it when you're finished, or just stop talking.
+In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc or say "stop". It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
+
+To start voice mode without a click, turn on **Start when I say "Tandem"** in Settings. Say "Tandem" and then your request, or both in one breath: "Tandem, open my calendar". It's off by default because the microphone has to stay on to hear you, and macOS shows its orange dot the whole time. What it hears is turned into text on your Mac and is dropped unless it starts with "Tandem".
 
 After a task, the reply stays up long enough to read, then the bar shrinks to its icon. Point at it to keep it open. Click the icon to open it again, or drag it anywhere. Problems and questions stay up. Clicking the icon in the bar shrinks it right away. Clicking Tandem in the menu bar or Dock hides or shows it, and the Dock icon turns into a V while the chat is open; right-click the menu bar icon for Settings and Quit.
 

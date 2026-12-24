@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let updater = Updater()
     private let hands = MacHands()
-    private lazy var session = Session(preferences: preferences, hands: hands)
+    private lazy var session = Session(preferences: preferences, hands: hands, listener: Rehearsal.listener ?? Listener(), porch: Rehearsal.porch ?? Listener())
     private var bar: BarPanel!
     private var item: NSStatusItem!
     private var statusMenu: NSMenu?
@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &watchers)
         session.onExpand = { [weak self] in self?.expandBar() }
         session.onHide = { [weak self] in self?.hideBar() }
+        session.onWake = { [weak self] in self?.appear(keyboard: false, asIcon: true) }
+        session.startWaiting()
         // An icon has nothing to type into, so give the keyboard back.
         session.$compact.dropFirst().removeDuplicates().sink { [weak self] c in
             DispatchQueue.main.async { self?.updateIcons() }
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater.start()
         // Back from an update nobody was watching, so stay out of the way.
         if CommandLine.arguments.contains("--updated") { return }
+        if Rehearsal.listener != nil { appear(keyboard: false, asIcon: true); return Rehearsal.run(session) }
         // Shows the bar finishing something, without doing anything.
         if CommandLine.arguments.contains("--demo") {
             appear(keyboard: false)
@@ -95,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func escape(_ e: NSEvent) -> Bool {
         guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != MacHands.signature else { return false }
-        if session.isBusy || session.phase == .listening { session.stop(); return true }
+        if session.isBusy || session.talking || session.phase == .listening { session.stop(); return true }
         guard bar.isKeyWindow else { return false }
         hideBar()
         return true
@@ -165,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hideBar() {
         guard shown else { return }
         shown = false
+        session.stopTalking()
         session.stopListening()
         session.compact = true
         hands.pointer.hide()
@@ -187,7 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens the icon back into the bar, with the last reply still there.
-    private func expandBar() { appear(keyboard: !session.isBusy) }
+    private func expandBar() {
+        session.stopTalking()
+        appear(keyboard: !session.isBusy)
+    }
 
     /// What a click on the menu bar or Dock icon does.
     @objc private func showOrHide() {
@@ -227,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggle() {
         if session.isBusy { session.stop() }
-        else if session.phase == .listening { session.finishListening() }
+        else if session.talking { session.stopTalking(finishing: true) }
         else if shown && bar.isKeyWindow && !session.compact && session.phase == .idle { hideBar() }
         else { showBar(listen: preferences.listenOnOpen && preferences.looksReady) }
     }

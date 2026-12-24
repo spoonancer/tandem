@@ -4,7 +4,7 @@ import Speech
 import TandemCore
 
 /// Turns speech into text on this Mac. The recording stays in memory and never leaves it.
-final class Listener: @unchecked Sendable {
+class Listener: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -25,7 +25,7 @@ final class Listener: @unchecked Sendable {
         }
     }
 
-    static func authorize(_ model: SpeechModel) async -> Bool {
+    func authorize(_ model: SpeechModel) async -> Bool {
         // Only Apple's recognizer needs the Speech Recognition permission.
         if model == .apple {
             let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) } }
@@ -64,6 +64,41 @@ final class Listener: @unchecked Sendable {
         tapped = true
         engine.prepare()
         do { try engine.start() } catch { stop(); throw Problem.noMicrophone }
+    }
+
+    func forgetEverything() { lock.withLock { samples = [] } }
+
+    /// Turns one short recording into text with Apple's recognizer, on this Mac only.
+    static func appleText(_ sound: [Float]) async -> String {
+        guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sound.count)), !sound.isEmpty else { return "" }
+        buffer.frameLength = AVAudioFrameCount(sound.count)
+        sound.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: sound.count) }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        request.contextualStrings = ["Tandem"]
+        let once = Once()
+        return await withCheckedContinuation { c in
+            let task = recognizer.recognitionTask(with: request) { result, error in
+                if let result, result.isFinal { once.run { c.resume(returning: result.bestTranscription.formattedString) } }
+                else if error != nil { once.run { c.resume(returning: "") } }
+            }
+            request.append(buffer)
+            request.endAudio()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) { once.run { task.cancel(); c.resume(returning: "") } }
+        }
+    }
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func run(_ body: () -> Void) { if lock.withLock({ defer { done = true }; return !done }) { body() } }
+    }
+
+    /// Drops all but the last second. While voice mode waits for you, there's no reason to keep silence.
+    func forgetSilence() {
+        lock.withLock { if Double(samples.count) > rate * 2 { samples.removeFirst(samples.count - Int(rate)) } }
     }
 
     /// Everything heard so far, at the 16 kHz the models expect.

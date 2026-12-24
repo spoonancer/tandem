@@ -85,11 +85,11 @@ final class PretendAPI: @unchecked Sendable {
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["TANDEM_CLAUDE"] != nil))
 struct ClaudeCodeTests {
     let env = ProcessInfo.processInfo.environment
-    func start(_ api: PretendAPI, _ box: Toolbox) throws -> ClaudeCode {
+    func start(_ api: PretendAPI, _ box: Toolbox, allowAPIKey: Bool = true) throws -> ClaudeCode {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-test-\(UUID().uuidString)")
         let install = ClaudeInstall(binary: URL(fileURLWithPath: env["TANDEM_CLAUDE"]!), home: home, extra: [
             "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(api.port)", "ANTHROPIC_API_KEY": "pretend", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"])
-        return try ClaudeCode(install, helper: URL(fileURLWithPath: env["TANDEM_HELPER"]!), model: ClaudeModel.opus.rawValue, effort: .low, toolbox: box, allowAPIKey: true, onText: { _ in })
+        return try ClaudeCode(install, helper: URL(fileURLWithPath: env["TANDEM_HELPER"]!), model: ClaudeModel.opus.rawValue, effort: .low, toolbox: box, allowAPIKey: allowAPIKey, onText: { _ in })
     }
     func use(_ tool: String, _ input: JSON) -> JSON { ["type": "tool_use", "id": "toolu_\(UUID().uuidString.prefix(12))", "name": "mcp__tandem__\(tool)", "input": input] }
 
@@ -121,6 +121,27 @@ struct ClaudeCodeTests {
         #expect(pictures(r[2]["messages"]!) == [mine, mine, mine])
     }
 
+    @Test(.timeLimit(.minutes(1))) func refusesAKeyUnlessAllowed() async throws {
+        let api = try await PretendAPI([[["type": "text", "text": "This would have cost money."]]])
+        let hands = FakeHands()
+        hands.picture = try Data(contentsOf: URL(fileURLWithPath: env["TANDEM_PICTURE"]!))
+        let box = Toolbox(hands: hands, ask: { _ in true }, onStep: { _ in })
+        let claude = try start(api, box, allowAPIKey: false)
+        defer { claude.close() }
+        await #expect(throws: ModelError.self) { try await claude.send("hello", jpeg: try await box.begin()) }
+        try await Task.sleep(for: .seconds(1))
+        print("REFUSED, requests sent:", api.requests.count)
+        #expect(api.requests.isEmpty)
+    }
+
+    /// The same path the setting uses: the key comes from your environment, and only when billing is allowed.
+    @Test(.timeLimit(.minutes(1))) func reportsAccountsFromTheRealProgram() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-test-\(UUID().uuidString)")
+        let binary = URL(fileURLWithPath: env["TANDEM_CLAUDE"]!)
+        #expect(await ClaudeInstall(binary: binary, home: home).account() == .signedOut)
+        #expect(await ClaudeInstall(binary: binary, home: home, extra: ["ANTHROPIC_API_KEY": "pretend"]).account() == .other("api_key"))
+    }
+
     @Test(.timeLimit(.minutes(1))) func stopsQuicklyAndCanCarryOn() async throws {
         let api = try await PretendAPI([[use("act", ["actions": [["action": "type", "text": "a"], ["action": "type", "text": "b"]]])], [["type": "text", "text": "Back again."]], [["type": "text", "text": "Back again."]]])
         let hands = FakeHands()
@@ -135,5 +156,31 @@ struct ClaudeCodeTests {
         #expect(hands.performed == [.type("a")])
         hands.onPerform = nil
         if claude.isRunning { #expect(try await claude.send("again", jpeg: try await box.begin()) == "Back again.") }
+    }
+}
+
+@Suite struct ClaudeAccountTests {
+    @Test func passesOnlySignInSettingsAlong() {
+        let all = ["ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "x", "OPENAI_API_KEY": "no", "PATH": "/evil", "GITHUB_TOKEN": "no", "CLAUDE_CONFIG_DIR": "/other"]
+        #expect(Set(ClaudeInstall.credentials(in: all).keys) == ["ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "AWS_REGION"])
+    }
+    @Test func billingIsOffUnlessAskedFor() {
+        #expect(!ClaudeInstall(binary: URL(fileURLWithPath: "/x"), home: URL(fileURLWithPath: "/y")).allowsBilling)
+        #expect(!AIChoice(provider: .claude, model: "m", effort: .low, address: "").billed)
+    }
+    @Test func onlyAPlanGetsPastTheFirstCheck() {
+        #expect(ClaudeCode.isPlan(["tokenSource": "claude.ai", "apiProvider": "firstParty"]))
+        #expect(ClaudeCode.isPlan(["apiKeySource": "none"]))
+        #expect(!ClaudeCode.isPlan(["apiKeySource": "ANTHROPIC_API_KEY", "apiProvider": "firstParty"]))
+        #expect(!ClaudeCode.isPlan(["apiKeySource": "/login managed key"]))
+        #expect(!ClaudeCode.isPlan(["apiProvider": "bedrock"]))
+        #expect(!ClaudeCode.isPlan(nil))
+    }
+    @Test func tellsPlansFromBilledAccounts() {
+        func account(_ s: String) -> ClaudeInstall.Account { ClaudeInstall.account(from: Data(s.utf8)) }
+        #expect(account(#"{"loggedIn":true,"authMethod":"claude.ai"}"#) == .plan)
+        #expect(account(#"{"loggedIn":true,"authMethod":"api_key"}"#) == .other("api_key"))
+        #expect(account(#"{"loggedIn":true}"#) == .other("unknown"))
+        #expect(account(#"{"loggedIn":false}"#) == .signedOut)
     }
 }

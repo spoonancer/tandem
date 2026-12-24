@@ -83,7 +83,13 @@ struct SettingsView: View {
             } else {
                 switch preferences.accounts[provider] {
                 case .plan: HStack { Label("Signed in", systemImage: "checkmark").foregroundStyle(.secondary); Button("Sign out") { preferences.signOut(provider) } }
+                case .other: HStack { Label("Billed per use", systemImage: "dollarsign.circle").foregroundStyle(.secondary); Button("Sign out") { preferences.signOut(provider) } }
                 case nil: ProgressView().controlSize(.small)
+                case .signedOut where provider == .claude && preferences.allowClaudeBilling:
+                    Menu("Sign in…") {
+                        Button("With your Claude plan") { preferences.signIn(.claude) }
+                        Button("With a Console account, billed per use") { preferences.signIn(.claude, console: true) }
+                    }.fixedSize().disabled(preferences.signingIn != nil)
                 default: Button("Sign in…") { preferences.signIn(provider) }.buttonStyle(.borderedProminent).disabled(preferences.signingIn != nil)
                 }
             }
@@ -92,6 +98,10 @@ struct SettingsView: View {
             Text(provider == .claude ? Preferences.includesClaude ? "Runs through Claude Code, included in Tandem." : "Runs through Claude Code, installed on this Mac." : "Runs through Codex, included in the ChatGPT app.")
         }
         if let p = preferences.signInProblem { Text(p).foregroundStyle(.red) }
+        if provider == .claude {
+            Toggle(isOn: $preferences.allowClaudeBilling) { Text("Allow accounts billed per use"); Text("Lets Claude Code use a Claude Console account or your own API key. Each request then costs money, outside any plan.") }
+            if preferences.isBilled(.claude), !preferences.allowClaudeBilling { Text("This account is billed per use, so Tandem won’t use it until you allow that.").foregroundStyle(.secondary) }
+        }
         if provider == .claude {
             Picker("Model", selection: Binding { preferences.model } set: { preferences.model = $0 }) {
                 Text("Opus 5.6, most capable").tag(ClaudeModel.opus.rawValue)
@@ -142,6 +152,7 @@ struct SettingsView: View {
 
     private var privacy: String {
         switch provider {
+        case .claude where preferences.choice.billed: return "While it works, pictures of your whole screen go to Anthropic or the cloud provider you set up, and each request is charged to your account."
         case .claude: return "While it works, pictures of your whole screen go to Anthropic. It counts toward your Claude plan’s limits and never uses an API key."
         case .chatgpt: return "While it works, pictures of your whole screen go to OpenAI. It counts toward your ChatGPT plan’s limits and never uses an API key."
         case .ollama: return "Pictures of your screen go only to the address above. Pick a model that can see and use tools, and set Ollama’s context length to 16K or more."
@@ -196,6 +207,8 @@ struct SpeechSection: View {
                 ForEach(SpeechModel.allCases) { Text($0.title).tag($0) }
             } label: { Text("Speech to text"); Text(preferences.speechModel.detail) }
             if preferences.speechModel != .apple { status(preferences.speechModel) }
+            Toggle(isOn: $preferences.wakeWord) { Text("Start when I say “Tandem”"); Text("Keeps your microphone on to hear it, which can make Bluetooth headphones sound worse. What it hears stays on this Mac.") }
+            if let p = preferences.wakeProblem { Text(p).foregroundStyle(.red) }
             Toggle("Start listening when the bar opens", isOn: $preferences.listenOnOpen)
             Toggle("Read replies aloud", isOn: $preferences.speakReplies)
         } header: { Text("Voice") } footer: {

@@ -48,3 +48,9 @@ public func readingTime(_ text: String) -> Double {
     let words = text.split(whereSeparator: \.isWhitespace).count
     return words <= 2 ? 1.5 : min(15, 1.5 + Double(words) * 0.3)
 }
+
+/// The next frame of an answer being written out. Long answers are written faster, so none takes long.
+public func nextWritten(_ shown: String, toward whole: String) -> String {
+    let start = whole.hasPrefix(shown) ? shown.count : 0
+    return String(whole.prefix(start + max(1, (whole.count - start) / 24)))
+}

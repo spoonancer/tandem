@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import TandemCore
 
 /// Everything the bar shows, and the only place that starts or stops work.
@@ -16,10 +17,16 @@ final class Session: ObservableObject {
     @Published var draft = ""
     @Published var heard = ""
     @Published var level: Double = 0
-    @Published var status = ""
+    @Published var status = "" { didSet { if talking, phase == .working, !status.isEmpty { write(status) } } }
     @Published var steps = 0
     /// Shrunk to just the icon.
     @Published var compact = false
+    /// Voice mode: listen, work, write the answer beside the icon, listen again.
+    @Published private(set) var talking = false
+    /// What's written beside the icon in voice mode.
+    @Published private(set) var written = ""
+    /// Where `written` is heading.
+    private(set) var writingTo = ""
     /// The pointer is over the bar, so someone is reading it.
     @Published var hovering = false
 
@@ -29,8 +36,24 @@ final class Session: ObservableObject {
     var releaseKeyboard: () -> Void = {}
     var onExpand: () -> Void = {}
     var onHide: () -> Void = {}
+    /// Someone said "Tandem".
+    var onWake: () -> Void = {}
 
-    private let listener = Listener()
+    private let listener: Listener
+    /// Listens for the wake word, and for nothing else.
+    private let porch: Listener
+    private var porchEars = EndOfSpeech()
+    private var waiting = false
+    private var porchHeard = Date()
+    private var porchRound = 0
+    private var watchers = Set<AnyCancellable>()
+    private var lastHeard = Date()
+    /// Counts each time the microphone opens. Words that arrive late belong to an earlier request, and are dropped.
+    private var round = 0
+    private var pen: Task<Void, Never>?
+    private var wiping: Task<Void, Never>?
+    /// Voice mode ends by itself after this long without a word, so the microphone isn't left on.
+    static let patience = 180.0
     private var ears = EndOfSpeech()
     private var writing: Task<Void, Never>?
     private var hearing: SpeechModel = .apple
@@ -45,11 +68,92 @@ final class Session: ObservableObject {
     private var lastUsed = Date()
     private var requests = 0
 
-    init(preferences: Preferences, hands: MacHands?) {
+    init(preferences: Preferences, hands: MacHands?, listener: Listener = Listener(), porch: Listener = Listener()) {
+        self.listener = listener
+        self.porch = porch
         self.preferences = preferences
         self.hands = hands
         if let hands {
             toolbox = Toolbox(hands: hands, ask: { [weak self] in await self?.ask($0) ?? false }, onStep: { [weak self] in self?.show($0) })
+        }
+    }
+
+    // MARK: the wake word
+
+    /// Turns the wake word on and off as the setting and Tandem's work change.
+    func startWaiting() {
+        Publishers.CombineLatest3($phase, $talking, preferences.$wakeWord).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.tend() }.store(in: &watchers)
+        // Changing headphones or waking from sleep can stop the sound without a word.
+        Timer.publish(every: 15, tolerance: 5, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+            guard let self else { return }
+            if waiting, Date().timeIntervalSince(porchHeard) > 5 { stopWaiting() }
+            tend()
+        }.store(in: &watchers)
+    }
+
+    private func tend() {
+        let should = preferences.wakeWord && !talking && !isBusy && phase != .listening
+        guard should != waiting else { return }
+        guard should else { return stopWaiting() }
+        waiting = true
+        porchRound += 1
+        let round = porchRound
+        Task {
+            let model = preferences.speech.isDownloaded(preferences.speechModel) ? preferences.speechModel : .apple
+            guard await porch.authorize(model) else {
+                preferences.wakeWord = false
+                preferences.wakeProblem = "Turn on Hear you below first, then switch this on again."
+                return
+            }
+            guard waiting, round == porchRound else { return }
+            porchEars = Self.freshEars
+            porchHeard = Date()
+            // Only records. Nothing is turned into text until there's been a phrase.
+            do { try porch.start(.parakeet, onText: { _ in }, onSound: { rms, seconds in Task { @MainActor in if round == self.porchRound { self.overhear(rms, seconds, model) } } }) }
+            catch { waiting = false }  // no microphone right now; the timer tries again
+        }
+    }
+    private static var freshEars: EndOfSpeech { var e = EndOfSpeech(); e.pause = 0.6; e.patience = .infinity; return e }
+
+    private func stopWaiting() {
+        guard waiting else { return }
+        waiting = false
+        porchRound += 1
+        porch.stop()
+        porch.forgetEverything()
+    }
+
+    private func overhear(_ rms: Float, _ seconds: Double, _ model: SpeechModel) {
+        guard waiting else { return }
+        porchHeard = Date()
+        let verdict = porchEars.add(rms, seconds: seconds)
+        if !porchEars.spoke { return porch.forgetSilence() }
+        guard verdict == .finished else { return }
+        let phrase = porch.recording(), round = porchRound
+        porch.forgetEverything()
+        porchEars = Self.freshEars
+        // Long talk isn't a request, and neither is Tandem's own voice.
+        guard phrase.count < 16000 * 20, !voice.isSpeaking else { return }
+        Task {
+            let text = model == .apple ? await Listener.appleText(phrase) : (try? await preferences.speech.transcriber(model).transcribe(phrase)) ?? ""
+            guard waiting, round == porchRound, let request = WakeWord.request(in: Transcript.clean(text)) else { return }
+            wake(request)
+        }
+    }
+
+    private func wake(_ request: String) {
+        stopWaiting()
+        onWake()
+        if request.isEmpty {
+            NSSound(named: "Pop")?.play()
+            listen()
+        } else {
+            shrinking?.cancel()
+            talking = true
+            compact = true
+            lastHeard = Date()
+            erase()
+            submit(request, spoken: true)
         }
     }
 
@@ -59,8 +163,27 @@ final class Session: ObservableObject {
 
     // MARK: listening
 
+    /// Starts voice mode. It keeps going until you click the icon, press Esc or say "stop".
     func listen() {
         guard !isBusy, phase != .listening else { return }
+        talking = true
+        lastHeard = Date()
+        erase()
+        hear()
+    }
+
+    /// Ends voice mode. Anything you were in the middle of saying still counts.
+    func stopTalking(finishing: Bool = false) {
+        guard talking else { return }
+        talking = false
+        voice.stopSpeaking(at: .immediate)
+        erase()
+        if finishing, phase == .listening, hearing == .apple ? !heard.isEmpty : ears.spoke { finishListening() } else { stopListening() }
+    }
+
+    private func hear() {
+        guard !isBusy, phase != .listening else { return }
+        stopWaiting()
         // Speech needs only the icon. Its glow shows you're being heard.
         shrinking?.cancel()
         compact = true
@@ -72,24 +195,65 @@ final class Session: ObservableObject {
         let model = preferences.speech.isDownloaded(preferences.speechModel) ? preferences.speechModel : .apple
         hearing = model
         ears = EndOfSpeech()
+        ears.patience = 50
+        round += 1
+        let round = round
         Task {
-            guard await Listener.authorize(model) else { if phase == .listening { fail(Listener.Problem.denied(needsSpeech: model == .apple).localizedDescription) }; return }
-            guard phase == .listening else { return }
+            guard await listener.authorize(model) else { if phase == .listening { fail(Listener.Problem.denied(needsSpeech: model == .apple).localizedDescription) }; return }
+            guard phase == .listening, round == self.round else { return }
             do {
                 try listener.start(model,
-                    onText: { t in Task { @MainActor in self.hear(t) } },
-                    onSound: { rms, seconds in Task { @MainActor in self.sound(rms, seconds) } })
-                // Don't keep the microphone open if nobody's talking.
-                if model == .apple { waitForSilence(8) } else { _ = try? await preferences.speech.transcriber(model) }  // loads while you talk
+                    onText: { t in Task { @MainActor in if round == self.round { self.hear(t) } } },
+                    onSound: { rms, seconds in Task { @MainActor in if round == self.round { self.sound(rms, seconds) } } })
+                // Apple's recognizer stops by itself after about a minute, so start afresh before that.
+                if model == .apple { waitForSilence(50) } else { _ = try? await preferences.speech.transcriber(model) }  // loads while you talk
             } catch { fail(error.localizedDescription) }
         }
     }
 
-    private func fail(_ why: String) { expand(); phase = .failed(why) }
+    private func fail(_ why: String) { talking = false; erase(); expand(); phase = .failed(why) }
+
+    /// After an answer, or a silence: listen again, unless nobody has said anything for a while.
+    private func hearAgain() {
+        guard talking, !isBusy else { return }
+        guard Date().timeIntervalSince(lastHeard) < Self.patience else { return stopTalking() }
+        if phase != .idle { phase = .idle }
+        hear()
+    }
+
+    // MARK: writing beside the icon
+
+    private func write(_ text: String) {
+        wiping?.cancel()
+        writingTo = text
+        guard pen == nil else { return }
+        pen = Task {
+            while !Task.isCancelled, written != writingTo {
+                written = nextWritten(written, toward: writingTo)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if !Task.isCancelled { pen = nil }
+        }
+    }
+    /// For trying out how an answer looks.
+    func showSample(_ text: String) { compact = true; write(text) }
+    private func erase() { pen?.cancel(); pen = nil; wiping?.cancel(); writingTo = ""; written = "" }
+
+    /// Leaves the answer up long enough to read, and longer while you point at it.
+    private func eraseSoon() {
+        wiping?.cancel()
+        let answer = writingTo
+        wiping = Task {
+            try? await Task.sleep(for: .seconds(readingTime(answer) + 5))
+            while !Task.isCancelled, hovering || voice.isSpeaking { try? await Task.sleep(for: .milliseconds(400)) }
+            if !Task.isCancelled, writingTo == answer { erase() }
+        }
+    }
 
     private func hear(_ text: String) {
         guard phase == .listening, !text.isEmpty else { return }
         heard = text
+        lastHeard = Date()
         waitForSilence(1.1)
     }
 
@@ -99,10 +263,11 @@ final class Session: ObservableObject {
         let now = Double(min(1, max(0, rms - 0.008) * 11))
         level += (now - level) * (now > level ? 0.5 : 0.12)
         guard hearing != .apple else { return }
+        if !ears.spoke { listener.forgetSilence() }
         switch ears.add(rms, seconds: seconds) {
         case .waiting: break
         case .finished: finishListening()
-        case .nobody: stopListening()
+        case .nobody: stopListening(); hearAgain()
         }
     }
 
@@ -119,10 +284,10 @@ final class Session: ObservableObject {
         guard hearing != .apple else {
             let text = heard
             stopListening()
-            if !text.isEmpty { submit(text) }
+            if !text.isEmpty { submit(text, spoken: true) } else { hearAgain() }
             return
         }
-        guard ears.spoke else { return stopListening() }
+        guard ears.spoke else { stopListening(); return hearAgain() }
         let recording = listener.recording()
         listener.stop()
         level = 0
@@ -132,7 +297,8 @@ final class Session: ObservableObject {
                 let text = Transcript.clean(try await preferences.speech.transcriber(hearing).transcribe(recording))
                 guard !Task.isCancelled, phase == .listening else { return }
                 phase = .idle
-                if !text.isEmpty { submit(text) }
+                // A cough or a door isn't a request.
+                if !text.isEmpty { lastHeard = Date(); submit(text, spoken: true) } else { hearAgain() }
             } catch {
                 if !Task.isCancelled, phase == .listening { fail("\(hearing.title) couldn't make that out. Try again, or type instead.") }
             }
@@ -151,6 +317,7 @@ final class Session: ObservableObject {
 
     /// Leaves the reply up long enough to read, then shrinks to the icon. Problems stay up until you've dealt with them.
     private func shrinkSoon() {
+        if talking { return carryOn() }
         // If you shrank it while it was working, open up to show how it went.
         if compact, phase != .idle { compact = false }
         shrinking?.cancel()
@@ -168,23 +335,39 @@ final class Session: ObservableObject {
             compact = true
         }
     }
-    /// The icon opens and closes the bar. While you're speaking, it means you've finished.
+    /// In voice mode: leave the answer beside the icon and listen for what's next.
+    private func carryOn() {
+        switch phase {
+        case .done(let text): write(text); eraseSoon()
+        case .idle: erase()
+        default: return
+        }
+        lastHeard = Date()
+        Task {
+            // With replies read aloud, wait, or Tandem would hear itself.
+            while voice.isSpeaking { try? await Task.sleep(for: .milliseconds(200)) }
+            hearAgain()
+        }
+    }
+
+    /// The icon opens and closes the bar. In voice mode, it ends voice mode.
     func tapIcon() {
-        if phase == .listening {
-            let said = hearing == .apple ? !heard.isEmpty : ears.spoke
-            finishListening()
-            if !said { onExpand() }
+        if talking {
+            let working = isBusy
+            stopTalking(finishing: true)
+            if working { onExpand() }  // it's still going, so show it
         } else if compact { onExpand() } else { shrinking?.cancel(); compact = true }
     }
     func expand() { shrinking?.cancel(); compact = false }
 
     // MARK: working
 
-    func submit(_ raw: String) {
+    func submit(_ raw: String, spoken: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isBusy, let hands, let toolbox else { return }
         stopListening()
-        expand()
+        if !spoken { stopTalking() }
+        if !talking { expand() }
         draft = ""
         heard = text
         steps = 0
@@ -193,7 +376,7 @@ final class Session: ObservableObject {
 
         let command = LocalCommand.parse(text)
         switch command {
-        case .stop: phase = .idle; return
+        case .stop: phase = .idle; stopTalking(); if spoken { compact = true }; return
         case .newConversation: newConversation(); phase = .done("New conversation."); shrinkSoon(); return
         default: break
         }
@@ -234,7 +417,7 @@ final class Session: ObservableObject {
                 phase = .done(reply.isEmpty ? "Done." : reply)
                 if preferences.speakReplies { voice.speak(AVSpeechUtterance(string: reply)) }
             } catch {
-                phase = Task.isCancelled || error is CancellationError ? .done("Stopped.") : .failed(friendly(error))
+                if Task.isCancelled || error is CancellationError { phase = .done("Stopped.") } else { fail(friendly(error)) }
             }
         }
     }
@@ -285,13 +468,14 @@ final class Session: ObservableObject {
             answer = c
             phase = .asking(what)
         }
-        if !Task.isCancelled { phase = .working }
+        if !Task.isCancelled { phase = .working; if talking { compact = true } }
         return yes
     }
 
     func reply(_ yes: Bool) { answer?.resume(returning: yes); answer = nil }
 
     func stop() {
+        stopTalking()
         voice.stopSpeaking(at: .immediate)
         stopListening()
         // The toolbox closes first, so nothing else is clicked while the AI winds down.

@@ -14,7 +14,14 @@ final class Preferences: ObservableObject {
     @Published var positions: Positions { didSet { store.set(positions.rawValue, forKey: "positions") } }
     @Published var effort: Effort { didSet { store.set(effort.rawValue, forKey: "effort") } }
     @Published var askAboutEverything: Bool { didSet { store.set(askAboutEverything, forKey: "askAboutEverything") } }
+    /// Off by default, so nothing is ever charged by surprise.
+    @Published var allowClaudeBilling: Bool {
+        didSet { store.set(allowClaudeBilling, forKey: "allowClaudeBilling"); accounts[.claude] = nil; Task { await checkAccount(.claude) } }
+    }
     @Published var listenOnOpen: Bool { didSet { store.set(listenOnOpen, forKey: "listenOnOpen") } }
+    /// Off by default, because the microphone has to stay on to hear it.
+    @Published var wakeWord: Bool { didSet { if Rehearsal.listener == nil { store.set(wakeWord, forKey: "wakeWord") }; if wakeWord { wakeProblem = nil } } }
+    @Published var wakeProblem: String?
     @Published var speakReplies: Bool { didSet { store.set(speakReplies, forKey: "speakReplies") } }
     @Published var showInDock: Bool { didSet { store.set(showInDock, forKey: "showInDock") } }
 
@@ -44,7 +51,9 @@ final class Preferences: ObservableObject {
         effort = Effort(rawValue: store.string(forKey: "effort") ?? "") ?? .low
         speechModel = .chosen
         askAboutEverything = store.bool(forKey: "askAboutEverything")
+        allowClaudeBilling = store.bool(forKey: "allowClaudeBilling")
         listenOnOpen = store.bool(forKey: "listenOnOpen")
+        wakeWord = store.bool(forKey: "wakeWord")
         speakReplies = store.bool(forKey: "speakReplies")
         showInDock = store.bool(forKey: "showInDock")
         savedKeys = Set(Provider.allCases.filter { $0.kind == .key && Keychain.exists($0.rawValue) })
@@ -59,7 +68,7 @@ final class Preferences: ObservableObject {
         set { addresses[provider.rawValue] = newValue }
     }
     var choice: AIChoice {
-        AIChoice(provider: provider, model: model, effort: effort, address: provider.kind == .local ? address : provider.address, positions: positions)
+        AIChoice(provider: provider, model: model, effort: effort, address: provider.kind == .local ? address : provider.address, positions: positions, billed: provider == .claude && isBilled(.claude) && allowClaudeBilling)
     }
 
     // MARK: the programs behind each account
@@ -70,7 +79,7 @@ final class Preferences: ObservableObject {
         let inside = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/claude.app/Contents/MacOS/claude")
         let own = URL(fileURLWithPath: NSHomeDirectory() + "/.local/bin/claude")
         let binary = [inside, own].first { FileManager.default.isExecutableFile(atPath: $0.path) } ?? desktopClaude
-        return binary.map { ClaudeInstall(binary: $0, home: support.appendingPathComponent("claude")) }
+        return binary.map { ClaudeInstall(binary: $0, home: support.appendingPathComponent("claude"), allowsBilling: UserDefaults.standard.bool(forKey: "allowClaudeBilling")) }
     }
     static var includesClaude: Bool { FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/Contents/Helpers/claude.app") }
     /// The newest Claude Code that the Claude desktop app keeps for itself, if Anthropic signed it.
@@ -112,8 +121,13 @@ final class Preferences: ObservableObject {
         return found
     }
 
+    /// Signed in, but to an account charged per use rather than a plan.
+    func isBilled(_ p: Provider) -> Bool { if case .other = accounts[p] { true } else { false } }
+    /// Signed in to an account Tandem may use.
+    func canUse(_ p: Provider) -> Bool { accounts[p] == .plan || (p == .claude && allowClaudeBilling && isBilled(p)) }
+
     /// The official program opens its own sign-in page. Tandem never sees a password or a token.
-    func signIn(_ p: Provider) {
+    func signIn(_ p: Provider, console: Bool = false) {
         guard signingIn == nil else { return }
         signingIn = p
         signInProblem = nil
@@ -121,7 +135,7 @@ final class Preferences: ObservableObject {
             do {
                 if p == .claude {
                     guard let install = Self.claude else { throw ModelError("Install Claude Code first. Tandem uses it to reach your Claude account.") }
-                    let login = try install.signIn()
+                    let login = try install.signIn(console: console && allowClaudeBilling)
                     cancelSignIn = { login.terminate() }
                     while login.isRunning { try await Task.sleep(for: .milliseconds(300)) }
                 } else {
@@ -130,7 +144,8 @@ final class Preferences: ObservableObject {
                         try await codex.signIn { NSWorkspace.shared.open($0) }
                     }
                 }
-                if await checkAccount(p) != .plan, cancelSignIn != nil { signInProblem = "Sign-in didn’t finish. Try again." }
+                await checkAccount(p)
+                if !canUse(p), cancelSignIn != nil { signInProblem = "Sign-in didn’t finish. Try again." }
             } catch { if cancelSignIn != nil { signInProblem = error.localizedDescription } }
             cancelSignIn = nil
             signingIn = nil
@@ -179,11 +194,10 @@ final class Preferences: ObservableObject {
         let p = provider
         if p.kind == .account {
             guard Self.isInstalled(p) else { return p == .claude ? "Install Claude Code first. Tandem uses it to reach your Claude account." : "Install the ChatGPT app first." }
-            var account = accounts[p]
-            if account != .plan { account = await checkAccount(p) }
-            switch account {
-            case .plan: return nil
-            case .other: return "\(p.title) isn’t signed in with a plan. Sign in again in Settings."
+            if !canUse(p) { await checkAccount(p) }
+            if canUse(p) { return nil }
+            switch accounts[p] {
+            case .other: return p == .claude ? "This Claude account is billed per use. Allow that in Settings, or sign in with a plan." : "\(p.title) isn’t signed in with a plan. Sign in again in Settings."
             default: return "Sign in to \(p.title) first."
             }
         }
@@ -196,7 +210,7 @@ final class Preferences: ObservableObject {
     /// Whether the last check found everything in place. Quick, for deciding what to show.
     var looksReady: Bool {
         switch provider.kind {
-        case .account: accounts[provider] == .plan
+        case .account: canUse(provider)
         case .local: !model.isEmpty
         case .key: savedKeys.contains(provider) && !model.isEmpty
         }
@@ -206,7 +220,7 @@ final class Preferences: ObservableObject {
         switch provider {
         case .claude:
             guard let install = Self.claude else { throw ModelError("Install Claude Code first. Tandem uses it to reach your Claude account.") }
-            return try ClaudeCode(install, helper: Self.helper, model: model, effort: effort, toolbox: toolbox, onText: onText)
+            return try ClaudeCode(install, helper: Self.helper, model: model, effort: effort, toolbox: toolbox, allowAPIKey: choice.billed, onText: onText)
         case .chatgpt:
             guard let install = Self.codex else { throw ModelError("Install the ChatGPT app first.") }
             let codex = try Codex(install, helper: Self.helper, model: model, effort: effort, toolbox: toolbox, onText: onText)
@@ -279,7 +293,7 @@ enum Permission: String, CaseIterable, Identifiable {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             return
         case .microphone:
-            if await Listener.authorize(.chosen) { return }
+            if await Listener().authorize(.chosen) { return }
             pane = "Privacy_Microphone"
         }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
