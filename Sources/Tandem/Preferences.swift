@@ -69,7 +69,23 @@ final class Preferences: ObservableObject {
     private static var claude: ClaudeInstall? {
         let inside = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/claude.app/Contents/MacOS/claude")
         let own = URL(fileURLWithPath: NSHomeDirectory() + "/.local/bin/claude")
-        return [inside, own].first { FileManager.default.isExecutableFile(atPath: $0.path) }.map { ClaudeInstall(binary: $0, home: support.appendingPathComponent("claude")) }
+        let binary = [inside, own].first { FileManager.default.isExecutableFile(atPath: $0.path) } ?? desktopClaude
+        return binary.map { ClaudeInstall(binary: $0, home: support.appendingPathComponent("claude")) }
+    }
+    static var includesClaude: Bool { FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/Contents/Helpers/claude.app") }
+    /// The newest Claude Code that the Claude desktop app keeps for itself, if Anthropic signed it.
+    private static var desktopClaude: URL? {
+        let files = FileManager.default, root = support.deletingLastPathComponent().appendingPathComponent("Claude/claude-code")
+        func inside(_ u: URL) -> [URL] { (try? files.contentsOfDirectory(at: u, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? [] }
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        let apps = inside(root).flatMap(inside).map { $0.appendingPathComponent("claude.app") }.filter { files.fileExists(atPath: $0.path) }
+        return apps.sorted { date($0) > date($1) }.first(where: isAnthropics)?.appendingPathComponent("Contents/MacOS/claude")
+    }
+    private static func isAnthropics(_ app: URL) -> Bool {
+        var code: SecStaticCode?, rule: SecRequirement?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"" as CFString, [], &rule) == errSecSuccess else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), rule) == errSecSuccess
     }
     private static var codex: CodexInstall? { CodexInstall.find().map { CodexInstall(binary: $0, home: support.appendingPathComponent("codex")) } }
     static func isInstalled(_ p: Provider) -> Bool { p == .claude ? claude != nil : p == .chatgpt ? codex != nil : true }
@@ -104,7 +120,7 @@ final class Preferences: ObservableObject {
         Task {
             do {
                 if p == .claude {
-                    guard let install = Self.claude else { throw ModelError("Claude Code is missing from this copy of Tandem.") }
+                    guard let install = Self.claude else { throw ModelError("Install Claude Code first. Tandem uses it to reach your Claude account.") }
                     let login = try install.signIn()
                     cancelSignIn = { login.terminate() }
                     while login.isRunning { try await Task.sleep(for: .milliseconds(300)) }
@@ -162,7 +178,7 @@ final class Preferences: ObservableObject {
     func problem() async -> String? {
         let p = provider
         if p.kind == .account {
-            guard Self.isInstalled(p) else { return p == .claude ? "Claude Code is missing from this copy of Tandem." : "Install the ChatGPT app first." }
+            guard Self.isInstalled(p) else { return p == .claude ? "Install Claude Code first. Tandem uses it to reach your Claude account." : "Install the ChatGPT app first." }
             var account = accounts[p]
             if account != .plan { account = await checkAccount(p) }
             switch account {
@@ -189,7 +205,7 @@ final class Preferences: ObservableObject {
     func makeAssistant(toolbox: Toolbox, onText: @escaping (String) -> Void) async throws -> Assistant {
         switch provider {
         case .claude:
-            guard let install = Self.claude else { throw ModelError("Claude Code is missing from this copy of Tandem.") }
+            guard let install = Self.claude else { throw ModelError("Install Claude Code first. Tandem uses it to reach your Claude account.") }
             return try ClaudeCode(install, helper: Self.helper, model: model, effort: effort, toolbox: toolbox, onText: onText)
         case .chatgpt:
             guard let install = Self.codex else { throw ModelError("Install the ChatGPT app first.") }

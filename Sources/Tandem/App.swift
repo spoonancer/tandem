@@ -11,6 +11,7 @@ final class BarPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
+    private let updater = Updater()
     private let hands = MacHands()
     private lazy var session = Session(preferences: preferences, hands: hands)
     private var bar: BarPanel!
@@ -64,6 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &watchers)
 
         if preferences.speechModel != .apple { Task { _ = try? await preferences.speech.transcriber(preferences.speechModel) } }
+        updater.canRestart = { [weak self] in
+            guard let self else { return false }
+            return !self.shown && !self.bar.isVisible && !self.session.isBusy && self.session.phase != .listening && self.settings?.isVisible != true && self.preferences.signingIn == nil
+        }
+        updater.start()
+        // Back from an update nobody was watching, so stay out of the way.
+        if CommandLine.arguments.contains("--updated") { return }
         // Shows the bar finishing something, without doing anything.
         if CommandLine.arguments.contains("--demo") {
             appear(keyboard: false)
@@ -80,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard Permission.screen.granted, Permission.control.granted else { return showSettings() }
         Task { if await preferences.problem() == nil { showBar(listen: false) } else { showSettings() } }
     }
+
+    func applicationWillTerminate(_ n: Notification) { updater.installOnQuit() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showOrHide(); return false }
 
@@ -267,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showSettings() {
         if settings == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(preferences: preferences, form: SettingsForm())))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(preferences: preferences, form: SettingsForm(), updater: updater)))
             w.title = "Tandem Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false

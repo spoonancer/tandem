@@ -13,6 +13,7 @@ final class SettingsForm: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var form: SettingsForm
+    let updater: Updater
     private let tick = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
     private var provider: Provider { preferences.provider }
 
@@ -53,6 +54,7 @@ struct SettingsView: View {
                 Toggle(isOn: $preferences.askAboutEverything) { Text("Ask before every click and keystroke"); Text("Otherwise it asks before sending, buying, deleting and similar steps.") }
                 Toggle(isOn: $preferences.showInDock) { Text("Show in Dock"); Text("Tandem stays in the menu bar either way.") }
             } header: { Text("Behavior") } footer: { note("Press ⌃⌥Space to open Tandem. Press Esc to stop it.") }
+            UpdateSection(updater: updater)
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 700)
@@ -75,7 +77,7 @@ struct SettingsView: View {
     @ViewBuilder private var account: some View {
         LabeledContent {
             if !Preferences.isInstalled(provider) {
-                if provider == .chatgpt { Link("Get the ChatGPT app", destination: URL(string: "https://chatgpt.com/download")!) } else { Text("Not included").foregroundStyle(.secondary) }
+                if provider == .chatgpt { Link("Get the ChatGPT app", destination: URL(string: "https://chatgpt.com/download")!) } else { Link("Get Claude Code", destination: URL(string: "https://claude.com/product/claude-code")!) }
             } else if preferences.signingIn == provider {
                 HStack { ProgressView().controlSize(.small); Text("Finish in your browser").foregroundStyle(.secondary); Button("Cancel") { preferences.stopSignIn() } }
             } else {
@@ -87,7 +89,7 @@ struct SettingsView: View {
             }
         } label: {
             Text("\(provider.title) account")
-            Text(provider == .claude ? "Runs through Claude Code, included in Tandem." : "Runs through Codex, included in the ChatGPT app.")
+            Text(provider == .claude ? Preferences.includesClaude ? "Runs through Claude Code, included in Tandem." : "Runs through Claude Code, installed on this Mac." : "Runs through Codex, included in the ChatGPT app.")
         }
         if let p = preferences.signInProblem { Text(p).foregroundStyle(.red) }
         if provider == .claude {
@@ -151,6 +153,36 @@ struct SettingsView: View {
     private func save() {
         form.keyProblem = !preferences.saveKey(form.key)
         if !form.keyProblem { form.key = ""; Task { await preferences.loadModels() } }
+    }
+}
+
+struct UpdateSection: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        Section("Updates") {
+            LabeledContent {
+                if updater.isAvailable { control }
+            } label: { Text("Tandem \(Updater.current.description)"); Text(detail) }
+            if updater.isAvailable { Toggle(isOn: $updater.automatic) { Text("Update automatically"); Text("Checks GitHub once a day, and restarts only while Tandem is hidden and idle.") } }
+        }
+    }
+    @ViewBuilder private var control: some View {
+        switch updater.state {
+        case .checking, .downloading: ProgressView().controlSize(.small)
+        case .ready: Button("Restart to update") { updater.restart() }.buttonStyle(.borderedProminent)
+        default: Button("Check now") { Task { await updater.check() } }
+        }
+    }
+    private var detail: String {
+        guard updater.isAvailable else { return "You built this copy yourself, so it doesn’t update itself." }
+        switch updater.state {
+        case .idle: return "No newer version found."
+        case .checking: return "Checking for a newer version."
+        case .downloading(let v): return "Downloading \(v)."
+        case .ready(let v): return "\(v) is downloaded."
+        case .failed(let why): return why
+        }
     }
 }
 

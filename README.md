@@ -6,6 +6,18 @@ Talk or type, and Tandem works your Mac with you: it looks at the screen, clicks
 
 ![Tandem's website, with the bar at work under the words "Tell your Mac what to do"](docs/assets/preview.jpg)
 
+## Download
+
+**[Download Tandem for Mac](https://github.com/spoonancer/tandem/releases/latest/download/Tandem.dmg)**. It needs a Mac with Apple silicon and macOS 15 or later.
+
+1. Open the download and drag Tandem to Applications.
+2. Open Tandem. macOS says it can't check it, because the app isn't registered with Apple. Click **Done**.
+3. In System Settings, open **Privacy & Security**, scroll down and click **Open Anyway**.
+
+You only do this once. Tandem then checks GitHub for a new version once a day and installs it while it's hidden and idle. It accepts only versions signed with the same certificate as the one you have. You can turn this off in Settings.
+
+To use Claude, you also need [Claude Code](https://claude.com/product/claude-code) or the Claude desktop app with its Code tab set up. To use ChatGPT, you need the ChatGPT app.
+
 ## Build
 
 ```sh
@@ -29,7 +41,7 @@ macOS ties permissions to an app's signature. The build signs with a certificate
 
 | | How it connects | What it costs |
 |---|---|---|
-| Claude | Signs in through the included Claude Code | Your Claude plan's limits |
+| Claude | Signs in through Claude Code | Your Claude plan's limits |
 | ChatGPT | Signs in through Codex, from the installed ChatGPT app | Your ChatGPT plan's limits |
 | Ollama, LM Studio, your own server | OpenAI-style chat address | Nothing |
 | Gemini, OpenRouter, Grok, Mistral, Groq | API key, kept in the keychain | Billed per use |
@@ -79,8 +91,12 @@ The tests for Claude Code and Codex run the real programs against a pretend serv
 TANDEM_CLAUDE=/path/to/claude TANDEM_CODEX=/path/to/codex TANDEM_HELPER=/path/to/Tandem TANDEM_PICTURE=/path/to/screenshot.jpg swift test
 ```
 
+## Making a release
+
+`release.sh` builds the download and explains how to publish it. Copies you build with `build.sh` don't update themselves.
+
 ## License
 
-Tandem's own code is under the [MIT License](LICENSE). That doesn't cover Claude Code, which belongs to Anthropic. It isn't in this repository; the build copies it from your Mac. A finished build contains it, so read Anthropic's terms before giving the app to other people.
+Tandem's own code is under the [MIT License](LICENSE). That doesn't cover Claude Code, which belongs to Anthropic. It isn't in this repository; the build copies it from your Mac. An app made with `build.sh` contains it, so read Anthropic's terms before giving that one to other people. The download doesn't contain it. Licenses of the libraries inside are in `Licenses.txt` in the app.
 
 Tandem is an independent project, not made or endorsed by Anthropic or OpenAI.

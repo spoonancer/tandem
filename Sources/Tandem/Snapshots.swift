@@ -29,7 +29,7 @@ enum Snapshots {
             .environment(\.colorScheme, scheme)
             save(sheet, scheme == .light ? "bar-light" : "bar-dark", folder)
         }
-        save(SettingsView(preferences: Preferences(), form: SettingsForm()), "settings", folder)
+        save(SettingsView(preferences: Preferences(), form: SettingsForm(), updater: Updater()), "settings", folder)
         save(PointerMark(label: "Export is here").padding(20).background(.white), "pointer", folder)
     }
 

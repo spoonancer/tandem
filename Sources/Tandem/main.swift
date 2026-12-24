@@ -49,6 +49,19 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    // Updates without opening anything: --update
+    if arguments.contains("--update") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            let updater = Updater()
+            await updater.check()
+            print("\(Updater.current): \(updater.state)")
+            guard case .ready = updater.state else { exit(1) }
+            do { try updater.install(); print("installed") } catch { print("not installed: \(error.localizedDescription)"); exit(1) }
+            exit(0)
+        }
+        app.run()
+    }
     if arguments.contains("--check") {
         app.setActivationPolicy(.prohibited)
         for p in Permission.allCases { print("\(p.title): \(p.granted ? "on" : "off")") }

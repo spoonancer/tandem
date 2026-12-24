@@ -44,7 +44,7 @@
     <div class="hero-foot">
       <div class="dock dock-bar" data-dock="hero"></div>
       <p>Talk or type. Tandem looks at the screen, clicks and types for you, and you watch it happen.</p>
-      <a class="button" href="#build">Build it for your Mac</a>
+      <div class="get"><a class="button" href="https://github.com/spoonancer/tandem/releases/latest/download/Tandem.dmg">Download for Mac</a><a href="#build">How to install it</a></div>
     </div>
   </section>
 
@@ -98,7 +98,7 @@
       <div class="dock dock-small" data-dock="ai"></div>
     </div>
     <dl class="choices">
-      <div><dt>Claude</dt><dd>Sign in with your account. It counts toward your plan’s limits, not API credits.</dd></div>
+      <div><dt>Claude</dt><dd>Sign in through Claude Code on your Mac. It counts toward your plan’s limits, not API credits.</dd></div>
       <div><dt>ChatGPT</dt><dd>Sign in through the ChatGPT app on your Mac. It counts toward your plan’s limits too.</dd></div>
       <div><dt>Local models</dt><dd>Ollama, LM Studio or your own server. Free, and pictures of your screen stay with you.</dd></div>
       <div><dt>Your own key</dt><dd>Gemini, OpenRouter, Grok, Mistral or Groq. Each bills you for what you use.</dd></div>
@@ -121,7 +121,15 @@
   <section class="land" id="build" data-sky="5">
     <div class="dock dock-land" data-dock="land"></div>
     <h2 class="canopy"><span>Bring it down</span> <span>to your Mac</span></h2>
-    <p>Tandem is free and open source. You build it yourself with four lines in Terminal. It needs macOS 15 or later and Apple’s Command Line Tools.</p>
+    <p>Tandem is free and open source. It needs a Mac with Apple silicon and macOS 15 or later.</p>
+    <a class="button" href="https://github.com/spoonancer/tandem/releases/latest/download/Tandem.dmg">Download for Mac</a>
+    <ol class="steps">
+      <li><b>Drag it in.</b> <span>Open the download and drag Tandem to Applications.</span></li>
+      <li><b>Open it once.</b> <span>macOS will say it can’t check Tandem, because the app isn’t registered with Apple. Click Done.</span></li>
+      <li><b>Allow it.</b> <span>In System Settings, open Privacy &amp; Security, scroll down and click Open Anyway.</span></li>
+    </ol>
+    <p>You only do this once. After that, Tandem updates itself.</p>
+    <h3>Or build it yourself</h3>
     <div class="terminal">
       <pre id="code">git clone https://github.com/spoonancer/tandem.git
 cd tandem
@@ -129,7 +137,7 @@ cd tandem
 open dist/Tandem.app</pre>
       <button type="button" id="copy">Copy</button>
     </div>
-    <a class="button" href="https://github.com/spoonancer/tandem">Read the code on GitHub</a>
+    <a href="https://github.com/spoonancer/tandem">Read the code on GitHub</a>
     <footer>MIT License. Tandem is an independent project, not made or endorsed by Anthropic or OpenAI.</footer>
   </section>
 </main>
