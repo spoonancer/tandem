@@ -65,7 +65,7 @@ These checks reduce mistakes; they don't rule them out. Text on the screen can t
 
 ## Website
 
-The site is plain HTML, CSS and JavaScript in `docs/`, with nothing to build. To see it locally, run `python3 -m http.server -d docs` and open http://localhost:8000.
+The site is at [tandem.mrgray.online](https://tandem.mrgray.online). It is plain HTML, CSS and JavaScript in `docs/`, with nothing to build. To see it locally, run `python3 -m http.server -d docs` and open http://localhost:8000.
 
 ## Tests
 
