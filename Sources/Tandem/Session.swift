@@ -163,7 +163,7 @@ final class Session: ObservableObject {
 
     // MARK: listening
 
-    /// Starts voice mode. It keeps going until you click the icon, press Esc or say "stop".
+    /// Starts voice mode. It keeps going until you click the icon, press Esc, or say "stop" or your own phrase.
     func listen() {
         guard !isBusy, phase != .listening else { return }
         talking = true
@@ -179,6 +179,17 @@ final class Session: ObservableObject {
         voice.stopSpeaking(at: .immediate)
         erase()
         if finishing, phase == .listening, hearing == .apple ? !heard.isEmpty : ears.spoke { finishListening() } else { stopListening() }
+    }
+
+    /// You said the stop phrase. Voice mode ends and the icon stays, saying how to start again.
+    private func pauseListening() {
+        stopListening()
+        stopTalking()
+        phase = .idle
+        shrinking?.cancel()
+        compact = true
+        write(preferences.wakeWord ? "Voice mode is off. Say “Tandem” to start again." : "Voice mode is off.")
+        eraseSoon()
     }
 
     private func hear() {
@@ -254,7 +265,8 @@ final class Session: ObservableObject {
         guard phase == .listening, !text.isEmpty else { return }
         heard = text
         lastHeard = Date()
-        waitForSilence(1.1)
+        // The stop phrase needs only long enough to be sure you aren't saying more.
+        waitForSilence(StopPhrase.matches(text, preferences.stopPhrase) ? 0.35 : 1.1)
     }
 
     private func sound(_ rms: Float, _ seconds: Double) {
@@ -365,6 +377,7 @@ final class Session: ObservableObject {
     func submit(_ raw: String, spoken: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isBusy, let hands, let toolbox else { return }
+        if spoken, StopPhrase.matches(text, preferences.stopPhrase) { return pauseListening() }
         stopListening()
         if !spoken { stopTalking() }
         if !talking { expand() }

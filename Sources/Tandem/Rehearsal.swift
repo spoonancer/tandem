@@ -4,14 +4,15 @@ import TandemCore
 
 /// Tries out voice mode with recordings instead of the microphone, and prints what happens:
 /// --rehearse first.wav second.wav
-/// Add --overhear name.wav to start it with the wake word, instead of by opening voice mode.
+/// Add --overhear name.wav to start it with the wake word, instead of by opening voice mode,
+/// and --again name.wav to say it once more after voice mode has ended.
 /// Whatever the recordings ask for really happens, so keep to "new conversation".
 @MainActor
 enum Rehearsal {
     static let listener: Recordings? = {
-        files(after: "--rehearse").map { Recordings($0) }
+        files(after: "--rehearse").map { Recordings($0.map { [$0] }) }
     }()
-    static let porch: Recordings? = files(after: "--overhear").map { Recordings($0, together: true) } ?? (listener == nil ? nil : Recordings([]))
+    static let porch: Recordings? = files(after: "--overhear").map { Recordings([$0] + (files(after: "--again").map { [$0] } ?? [])) } ?? (listener == nil ? nil : Recordings([]))
     private static func files(after flag: String) -> [String]? {
         guard let i = CommandLine.arguments.firstIndex(of: flag) else { return nil }
         return Array(CommandLine.arguments[(i + 1)...].prefix { $0.hasSuffix(".wav") })
@@ -26,9 +27,11 @@ enum Rehearsal {
         session.$written.map(\.isEmpty).removeDuplicates().sink { log($0 ? "nothing written" : "writing") }.store(in: &watchers)
         Task {
             if CommandLine.arguments.contains("--overhear") { session.preferences.wakeWord = true } else { session.listen() }
-            while !(listener?.isDone ?? true) { try? await Task.sleep(for: .milliseconds(100)) }
+            // Finished once every recording was used and Tandem has either listened again or stopped.
+            while let l = listener, !(l.usedAll && (l.opened > l.total || l.total > 0 && !session.talking && session.phase == .idle)) { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .seconds(1.5))
             log("written: \(session.written), voice mode \(session.talking ? "on" : "off")")
+            log("microphone for requests \(listener?.isOpen == true ? "open" : "closed"), for the wake word \(porch?.isOpen == true ? "open" : "closed")")
             session.tapIcon()
             try? await Task.sleep(for: .seconds(0.5))
             log("after a click: \(session.phase), voice mode \(session.talking ? "on" : "off")")
@@ -40,17 +43,16 @@ enum Rehearsal {
     }
 }
 
-/// Plays one recording into Tandem each time it listens, at the speed of speech, with quiet around it.
+/// Plays one group of recordings into Tandem each time it listens, at the speed of speech, with quiet around it.
 final class Recordings: Listener, @unchecked Sendable {
-    private var files: [String]
+    private var groups: [[String]]
     private var feeding: Task<Void, Never>?
     private var heard: [Float] = []
     private(set) var opened = 0
-    private let total: Int, together: Bool
-    /// `together` plays every file in a row the first time, as if overheard in a room.
-    init(_ files: [String], together: Bool = false) { self.files = files; total = files.count; self.together = together }
-    /// Every recording was used, and Tandem has started listening again.
-    var isDone: Bool { files.isEmpty && opened > total }
+    let total: Int
+    init(_ groups: [[String]]) { self.groups = groups; total = groups.count }
+    var usedAll: Bool { groups.isEmpty && opened >= total }
+    var isOpen: Bool { feeding != nil }
 
     override func authorize(_ model: SpeechModel) async -> Bool { true }
     override func start(_ model: SpeechModel, onText: @escaping @Sendable (String) -> Void, onSound: @escaping @Sendable (Float, Double) -> Void) throws {
@@ -58,11 +60,10 @@ final class Recordings: Listener, @unchecked Sendable {
         opened += 1
         heard = []
         var sound = [Float](repeating: 0.0005, count: 16000)
-        for _ in 0..<(together ? files.count : 1) {
-        if !files.isEmpty, let file = try? AVAudioFile(forReading: URL(fileURLWithPath: files.removeFirst())), let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: b)) != nil {
+        for path in groups.isEmpty ? [] : groups.removeFirst() {
+            guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)), let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: b)) != nil else { continue }
             sound += Listener.prepare(Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))), file.processingFormat.sampleRate)
-        }
-        if together { sound += [Float](repeating: 0.0005, count: 24000) }
+            sound += [Float](repeating: 0.0005, count: 24000)
         }
         feeding = Task { @MainActor in
             var at = 0
@@ -71,6 +72,11 @@ final class Recordings: Listener, @unchecked Sendable {
                 at += 800
                 self.heard += chunk
                 onSound((chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot(), 0.05)
+                // Apple's recognizer writes as you talk, so its words arrive as the recording ends.
+                if model == .apple, sound.count > 16000, at - 800 < sound.count - 24000, at >= sound.count - 24000 {
+                    let said = Array(sound.dropLast(24000))
+                    Task { onText(await Listener.appleText(said)) }
+                }
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }

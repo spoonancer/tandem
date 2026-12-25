@@ -22,6 +22,8 @@ final class Preferences: ObservableObject {
     /// Off by default, because the microphone has to stay on to hear it.
     @Published var wakeWord: Bool { didSet { if Rehearsal.listener == nil { store.set(wakeWord, forKey: "wakeWord") }; if wakeWord { wakeProblem = nil } } }
     @Published var wakeProblem: String?
+    /// Saying this ends voice mode. Empty means only "stop" does.
+    @Published var stopPhrase: String { didSet { store.set(stopPhrase, forKey: "stopPhrase") } }
     @Published var speakReplies: Bool { didSet { store.set(speakReplies, forKey: "speakReplies") } }
     @Published var showInDock: Bool { didSet { store.set(showInDock, forKey: "showInDock") } }
 
@@ -54,6 +56,7 @@ final class Preferences: ObservableObject {
         allowClaudeBilling = store.bool(forKey: "allowClaudeBilling")
         listenOnOpen = store.bool(forKey: "listenOnOpen")
         wakeWord = store.bool(forKey: "wakeWord")
+        stopPhrase = store.string(forKey: "stopPhrase") ?? StopPhrase.standard
         speakReplies = store.bool(forKey: "speakReplies")
         showInDock = store.bool(forKey: "showInDock")
         savedKeys = Set(Provider.allCases.filter { $0.kind == .key && Keychain.exists($0.rawValue) })

@@ -222,6 +222,32 @@ struct ParsingTests {
     @Test func ignoresTalkThatIsNotForIt() {
         for other in ["", "Hey", "We rented a tandem bike", "Random thoughts", "Phantom", "Tan lines", "Ten them", "Hello there", "The Tandem app", "Tandoori", "Tantrum", "!!!"] { #expect(WakeWord.request(in: other) == nil, "\(other)") }
     }
+    @Test func stopPhraseEndsVoiceMode() {
+        for said in ["Pause listening.", "pause listening", "PAUSE, LISTENING!", "Okay, pause listening", "Please pause listening now.", "Tandem, pause listening.", "Hey Tandem, pause listening please", "Paused listening.", "Pause listenin"] {
+            #expect(StopPhrase.matches(said, StopPhrase.standard), "\(said)")
+        }
+    }
+    @Test func stopPhraseHasToBeAllYouSay() {
+        for said in ["", "Pause", "Listening", "Tandem", "Please", "Pause the music", "What does pause listening do?", "Pause listening to the podcast", "Don't pause listening", "Start listening", "Stop"] {
+            #expect(!StopPhrase.matches(said, StopPhrase.standard), "\(said)")
+        }
+    }
+    @Test func stopPhraseCanBeAnything() {
+        #expect(StopPhrase.matches("That's all.", "that’s all"))
+        #expect(StopPhrase.matches("Ca suffit !", "ça suffit"))
+        #expect(StopPhrase.matches("Tandem, take five", "Tandem take five"))
+        #expect(StopPhrase.matches("okay thanks", "Okay, thanks"))  // polite words count when they're the phrase
+        #expect(!StopPhrase.matches("pause listening", "that's all"))  // the old one stops working
+        #expect(!StopPhrase.matches("rust", "rest"))  // short phrases have to be exact
+    }
+    @Test func anEmptyStopPhraseIsOff() {
+        for phrase in ["", "  ", "…"] { for said in ["", "pause listening", "…", "okay"] { #expect(!StopPhrase.matches(said, phrase)) } }
+        #expect(LocalCommand.parse("Stop.") == .stop)  // still works by itself
+    }
+    @Test func warnsAboutPhrasesThatCannotWork() {
+        #expect(StopPhrase.problem(with: "") == nil && StopPhrase.problem(with: StopPhrase.standard) == nil)
+        for phrase in ["Tandem", "hey tandem", "…", "thank you"] { #expect(StopPhrase.problem(with: phrase) != nil, "\(phrase)") }
+    }
     @Test func writesAnswersOutToTheEnd() {
         var shown = "", steps = 0
         let answer = String(repeating: "Ça marche 👍🏽. ", count: 40)

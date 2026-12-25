@@ -26,13 +26,54 @@ public enum WakeWord {
     private static func sounds(like word: String) -> Bool {
         if word == name { return true }
         guard word.first == "t", abs(word.count - name.count) <= 1 else { return false }
-        let a = Array(word), b = Array(name)
-        var row = Array(0...b.count)
-        for i in 1...a.count {
-            var corner = row[0]
-            row[0] = i
-            for j in 1...b.count { (corner, row[j]) = (row[j], min(row[j] + 1, row[j - 1] + 1, corner + (a[i - 1] == b[j - 1] ? 0 : 1))) }
-        }
-        return row[b.count] <= 1
+        return nearlyEqual(word, name)
     }
+}
+
+/// The phrase that ends voice mode. You choose it in Settings; an empty one turns it off.
+public enum StopPhrase {
+    public static let standard = "pause listening"
+    private static let before: Set<String> = ["ok", "okay", "please", "now", "hey", "um", "uh"]
+    private static let after: Set<String> = ["please", "now", "thanks"]
+
+    /// Whether the phrase was all that was said, apart from Tandem's name and a polite word or two.
+    /// Talking about the phrase, or saying more after it, is an ordinary request.
+    public static func matches(_ heard: String, _ phrase: String) -> Bool {
+        let wanted = words(phrase)
+        var said = words(heard)
+        guard !wanted.isEmpty else { return false }
+        if same(said, wanted) { return true }
+        while let w = said.first, before.contains(w) { said.removeFirst(); if same(said, wanted) { return true } }
+        while let w = said.last, after.contains(w) { said.removeLast(); if same(said, wanted) { return true } }
+        return false
+    }
+
+    /// Why a phrase wouldn't work, or nil if it's fine.
+    public static func problem(with phrase: String) -> String? {
+        guard !phrase.allSatisfy(\.isWhitespace) else { return nil }
+        if WakeWord.request(in: phrase) == "" { return "That's what starts voice mode. Choose something else to stop it." }
+        if words(phrase).isEmpty || Transcript.clean(phrase).isEmpty { return "Tandem can't hear that reliably. Try two or more words." }
+        return nil
+    }
+
+    private static func words(_ s: String) -> [String] {
+        var s = s
+        if let rest = WakeWord.request(in: s), !rest.isEmpty { s = rest }
+        return s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split(whereSeparator: \.isWhitespace)
+            .map { $0.filter { $0.isLetter || $0.isNumber } }.filter { !$0.isEmpty }
+    }
+    /// Spaces don't count, and a longer phrase may have one letter heard wrong.
+    private static func same(_ a: [String], _ b: [String]) -> Bool {
+        let a = a.joined(), b = b.joined()
+        return a == b || (b.count >= 8 && nearlyEqual(a, b))
+    }
+}
+
+/// Whether one letter added, dropped or changed makes these the same.
+func nearlyEqual(_ x: String, _ y: String) -> Bool {
+    guard abs(x.count - y.count) <= 1 else { return false }
+    let a = Array(x), b = Array(y)
+    let start = zip(a, b).prefix { $0 == $1 }.count
+    let end = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
+    return start + end >= max(a.count, b.count) - 1
 }
