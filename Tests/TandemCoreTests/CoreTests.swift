@@ -10,16 +10,20 @@ final class FakeHands: Hands {
     var targets: [Target] = []      // used in order, last one repeats
     var performed: [Action] = []
     var onPerform: (() -> Void)?
+    var log: [String] = []
+    var onApproach: (() -> Void)?
+    func approach(_ action: Action, _ g: ScreenGeometry) async { log.append("approach"); onApproach?() }
     var failNext = false
     var picture = Data([1])
     func look() async throws -> (jpeg: Data, geometry: ScreenGeometry) { (picture, geometry) }
     func zoom(_ region: CGRect, _ g: ScreenGeometry) async throws -> Data { Data([2]) }
     func target(for action: Action, _ g: ScreenGeometry) async -> Target {
-        targets.count > 1 ? targets.removeFirst() : targets.first ?? Target()
+        log.append("check")
+        return targets.count > 1 ? targets.removeFirst() : targets.first ?? Target()
     }
     func perform(_ action: Action, _ g: ScreenGeometry) async throws -> String? {
         if failNext { failNext = false; throw ModelError("boom") }
-        performed.append(action); onPerform?(); return nil
+        log.append("press"); performed.append(action); onPerform?(); return nil
     }
 }
 
@@ -32,6 +36,20 @@ let delete = Target(label: "Delete", role: "AXButton", appName: "Finder", bundle
 // MARK: toolbox
 
 @MainActor struct ToolboxTests {
+    @Test func thePointerArrivesBeforeTheCheckAndTheClick() async throws {
+        let hands = FakeHands(), box = Toolbox(hands: hands, ask: { _ in true }, onStep: { _ in })
+        _ = try await box.begin()
+        _ = await box.call("act", ["actions": [click, click, click]])
+        #expect(hands.log == Array(repeating: ["approach", "check", "press"], count: 3).flatMap { $0 })
+    }
+    @Test func stoppingWhileThePointerTravelsPressesNothing() async throws {
+        let hands = FakeHands(), box = Toolbox(hands: hands, ask: { _ in true }, onStep: { _ in })
+        _ = try await box.begin()
+        hands.onApproach = { box.end() }
+        _ = await box.call("act", ["actions": [click, click]])
+        #expect(hands.log == ["approach"])
+        #expect(hands.performed.isEmpty)
+    }
     func box(_ hands: FakeHands, ask: @escaping (String) async -> Bool = { _ in Issue.record("shouldn't ask"); return false }) async throws -> Toolbox {
         let b = Toolbox(hands: hands, ask: ask, onStep: { _ in })
         _ = try await b.begin()

@@ -92,10 +92,11 @@ final class MacHands: Hands {
         guard var e = hit() else { return Target() }
         if pid(e) == me {
             // Our own bar is in the way. Look at what's behind it.
-            pointer.hide()
             let wasVisible = bar?.isVisible == true
             bar?.orderOut(nil)
-            let behind = hit()
+            var behind = hit()
+            // The pointer waits right on the target, so it must never be what gets checked.
+            if let b = behind, pid(b) == me { behind = pointer.aside(hit) }
             if wasVisible { bar?.orderFrontRegardless() }
             guard let behind, pid(behind) != me else { return Target() }
             e = behind
@@ -162,6 +163,33 @@ final class MacHands: Hands {
 
     // MARK: acting
 
+    /// Where finished events go. The pointer check sends them to its own window instead of your Mac.
+    var deliver: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+
+    func approach(_ action: Action, _ g: ScreenGeometry) async {
+        switch action {
+        case .click(let p, _, _, _): await pointer.glide(to: p.map(g.toDisplay) ?? cursor, label: nil)
+        case .drag(let from, _, _): await pointer.glide(to: g.toDisplay(from), label: nil)
+        // With the button held, the pointer and the drag move together.
+        case .move(let p) where !holding: await pointer.glide(to: g.toDisplay(p), label: nil)
+        case .scroll(let p?, _, _, _): await pointer.glide(to: g.toDisplay(p), label: nil)
+        case .mouseDown, .mouseUp: await pointer.glide(to: cursor, label: nil)
+        default: break
+        }
+    }
+
+    /// Drags in small steps, with the pointer on every one of them.
+    private func drag(from: CGPoint, to: CGPoint, _ mods: Set<Modifier>) async throws {
+        let steps = min(30, max(12, Int(hypot(to.x - from.x, to.y - from.y) / 20)))
+        for i in 1...steps {
+            let f = CGFloat(i) / CGFloat(steps)
+            let p = CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)
+            pointer.place(p)
+            mouse(.leftMouseDragged, p, .left, 1, mods)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
     func perform(_ action: Action, _ g: ScreenGeometry) async throws -> String? {
         switch action {
         case .click(let p, let button, let count, let mods):
@@ -174,26 +202,27 @@ final class MacHands: Hands {
             let from = g.toDisplay(a), to = g.toDisplay(b)
             await pointer.glide(to: from, label: nil)
             try await throughBar {
+                pointer.flash(at: from)
                 mouse(.leftMouseDown, from, .left, 1, mods)
                 // Whatever happens, never leave the button held down.
                 defer { mouse(.leftMouseUp, to, .left, 1, mods) }
-                for i in 1...12 {
-                    let f = CGFloat(i) / 12
-                    mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f), .left, 1, mods)
-                    try await Task.sleep(for: .milliseconds(16))
-                }
+                try await drag(from: from, to: to, mods)
+                pointer.flash(at: to)
             }
         case .move(let p):
             let at = g.toDisplay(p)
+            if holding { try await drag(from: cursor, to: at, []); break }
             await pointer.glide(to: at, label: nil)
             mouse(.mouseMoved, at, .left, 0, [])
-        case .mouseDown: holding = true; mouse(.leftMouseDown, cursor, .left, 1, [])
-        case .mouseUp: letGo()
+        case .mouseDown: holding = true; pointer.flash(at: cursor); mouse(.leftMouseDown, cursor, .left, 1, [])
+        case .mouseUp:
+            if holding { pointer.flash(at: cursor) }
+            letGo()
         case .cursorPosition:
             let p = g.toImage(cursor)
             return "X=\(Int(p.x)), Y=\(Int(p.y))"
         case .scroll(let p, let direction, let amount, let mods):
-            if let p { mouse(.mouseMoved, g.toDisplay(p), .left, 0, []) }
+            if let p { await pointer.glide(to: g.toDisplay(p), label: nil); mouse(.mouseMoved, g.toDisplay(p), .left, 0, []) }
             try await scroll(direction, amount, mods)
         case .type(let text): try await type(text)
         case .key(let chord, let times):
@@ -251,6 +280,9 @@ final class MacHands: Hands {
         mouse(.mouseMoved, p, .left, 0, mods)
         try await Task.sleep(for: .milliseconds(20))
         for n in 1...count {
+            // Two clicks at once would look like one. Apps allow far longer than this for a double-click.
+            if n > 1 { try await Task.sleep(for: .milliseconds(70)) }
+            pointer.flash(at: p)
             mouse(down, p, b, n, mods)
             mouse(up, p, b, n, mods)
         }
@@ -305,8 +337,9 @@ final class MacHands: Hands {
     }
 
     private func post(_ e: CGEvent?) {
-        e?.setIntegerValueField(.eventSourceUserData, value: Self.signature)
-        e?.post(tap: .cghidEventTap)
+        guard let e else { return }
+        e.setIntegerValueField(.eventSourceUserData, value: Self.signature)
+        deliver(e)
     }
 
     private func flags(_ mods: Set<Modifier>) -> CGEventFlags {

@@ -6,10 +6,16 @@ public protocol Hands {
     /// A new picture of the whole screen, plus the geometry to read coordinates with.
     func look() async throws -> (jpeg: Data, geometry: ScreenGeometry)
     func zoom(_ region: CGRect, _ geometry: ScreenGeometry) async throws -> Data
+    /// Shows where the action is about to happen, and returns once the pointer is there. Presses nothing.
+    func approach(_ action: Action, _ geometry: ScreenGeometry) async
     /// What the action would land on, read from macOS just before it runs.
     func target(for action: Action, _ geometry: ScreenGeometry) async -> Target
     /// Runs the action. Returns text for the model, if there's anything to say.
     func perform(_ action: Action, _ geometry: ScreenGeometry) async throws -> String?
+}
+
+extension Hands {
+    public func approach(_ action: Action, _ geometry: ScreenGeometry) async {}
 }
 
 public struct ToolOutput: Equatable, Sendable {
@@ -151,6 +157,9 @@ public final class Toolbox {
         guard !declined || action.isPassive else {
             throw Action.Invalid(message: "The user said no earlier in this request. Stop and ask what they'd like instead.")
         }
+        // Travel first, then check what's there, so nothing changes unnoticed between the check and the click.
+        await hands.approach(action, g)
+        try check(mine)
         let target = await hands.target(for: action, g)
         switch policy.assess(action, target: target) {
         case .none: break

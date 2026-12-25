@@ -65,6 +65,12 @@ MainActor.assumeIsolated {
             exit(0)
         }
     }
+    // Films the pointer against real clicks, sent only to a window of its own: --pointer [folder for pictures]
+    if let i = arguments.firstIndex(of: "--pointer") {
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in await PointerCheck().run(folder: i + 1 < arguments.count ? arguments[i + 1] : nil); exit(0) }
+        app.run()
+    }
     if arguments.contains("--update") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

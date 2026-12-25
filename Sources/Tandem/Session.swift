@@ -711,7 +711,7 @@ final class Session: ObservableObject {
     private func attempt(_ prompt: String, _ hands: MacHands, _ toolbox: Toolbox) async throws -> String {
         status = "Looking"
         hands.begin()
-        defer { toolbox.end(); hands.letGo() }
+        defer { toolbox.end(); hands.letGo(); hands.pointer.rest() }
         let picture = try await toolbox.begin()
         try Task.checkCancellation()
         status = "Thinking"

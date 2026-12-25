@@ -4,6 +4,8 @@ import SwiftUI
 /// The interface is black, white and glass. The icons and the pointer carry the only color.
 enum Look {
     static let blue = Color(red: 0.13, green: 0.47, blue: 1.0)
+    /// A press. Lighter than the pointer, so the two stand apart.
+    static let press = CGColor(srgbRed: 0.10, green: 0.66, blue: 1.0, alpha: 1)
     static let deep = Color(red: 0.06, green: 0.30, blue: 0.90)
 
     /// The parachute while the chat is away, and the V, which puts it away, while it's open.
