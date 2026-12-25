@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Back from an update nobody was watching, so stay out of the way.
         if CommandLine.arguments.contains("--updated") { return }
         if Rehearsal.isClicking { appear(keyboard: false); return Rehearsal.clicks(session, click: showOrHide) { self.looks } }
-        if Rehearsal.listener != nil { appear(keyboard: false, asIcon: true); return Rehearsal.run(session) }
+        if Rehearsal.listener != nil { appear(keyboard: false, asIcon: true); return Rehearsal.run(session) { self.looks } }
         // Shows the bar finishing something, without doing anything.
         if CommandLine.arguments.contains("--demo") {
             appear(keyboard: false)

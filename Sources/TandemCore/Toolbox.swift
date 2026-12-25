@@ -103,7 +103,7 @@ public final class Toolbox {
                 return ToolOutput("The user said yes to this one step.")
             case "stop_listening":
                 guard onStopListening() else { return ToolOutput("Voice mode is already off, so you aren't listening.") }
-                return ToolOutput("Voice mode ends when you reply. Finish anything else they asked for, then reply in a few words.")
+                return ToolOutput("Voice mode ends and Tandem hides when you reply. Finish anything else they asked for, then reply in a few words.")
             case "act":
                 return await act(input, mine)
             default: break

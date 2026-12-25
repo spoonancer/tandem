@@ -6,8 +6,8 @@
   <key>CFBundleExecutable</key><string>Tandem</string>
   <key>CFBundleIconFile</key><string>Parachute</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.3</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>0.3.4</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSMicrophoneUsageDescription</key><string>Tandem listens while the bar says Listening, so you can speak your request.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Tandem turns your speech into text on this Mac.</string>

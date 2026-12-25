@@ -51,7 +51,7 @@ enum Rehearsal {
         }
     }
 
-    static func run(_ session: Session) {
+    static func run(_ session: Session, looks: @escaping @MainActor () -> String) {
         let start = Date()
         func log(_ s: String) { print(String(format: "%5.2f ", Date().timeIntervalSince(start)) + s); fflush(stdout) }
         session.$phase.removeDuplicates().sink { log("\($0)") }.store(in: &watchers)
@@ -61,8 +61,11 @@ enum Rehearsal {
             if CommandLine.arguments.contains("--overhear") { session.preferences.wakeWord = true } else { session.listen() }
             // Finished once every recording was used and Tandem has either listened again or stopped.
             while let l = listener, !(l.usedAll && (l.opened > l.total || l.total > 0 && !session.talking && session.phase == .idle)) { try? await Task.sleep(for: .milliseconds(100)) }
+            // --linger waits longer first, to see an answer leave by itself.
+            if CommandLine.arguments.contains("--linger") { try? await Task.sleep(for: .seconds(5)) }
             try? await Task.sleep(for: .seconds(1.5))
             log("written: \(session.written), voice mode \(session.talking ? "on" : "off")")
+            log("on screen: \(looks())")
             log("microphone for requests \(listener?.isOpen == true ? "open" : "closed"), for the wake word \(porch?.isOpen == true ? "open" : "closed")")
             session.tapIcon()
             try? await Task.sleep(for: .seconds(0.5))

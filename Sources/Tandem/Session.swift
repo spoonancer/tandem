@@ -188,16 +188,21 @@ final class Session: ObservableObject {
         if finishing, phase == .listening, hearing == .apple ? !heard.isEmpty : ears.spoke { finishListening() } else { stopListening() }
     }
 
-    /// You asked to stop listening. Voice mode ends and the icon stays, saying how to start again.
+    /// You asked to stop listening. Voice mode ends and Tandem hides, once you've had time to read any answer.
     private func pauseListening(after answer: String? = nil) {
         stopListening()
         stopTalking()
         phase = .idle
         shrinking?.cancel()
         compact = true
-        let off = preferences.wakeWord ? "Voice mode is off. Say “Tandem” to start again." : "Voice mode is off."
-        write(answer.map { $0 + "\n" + off } ?? off)
-        eraseSoon()
+        guard let answer else { return onHide() }
+        write(answer)
+        shrinking = Task {
+            try? await Task.sleep(for: .seconds(readingTime(answer)))
+            while !Task.isCancelled, hovering { try? await Task.sleep(for: .milliseconds(400)) }
+            // Unless you've opened it or started something else.
+            if !Task.isCancelled, compact, !talking, phase == .idle { erase(); onHide() }
+        }
     }
 
     private func hear() {
@@ -406,7 +411,8 @@ final class Session: ObservableObject {
 
         phase = .working
         work = Task {
-            defer { shrinkSoon() }
+            var quiet = false
+            defer { if !quiet { shrinkSoon() } }
             do {
                 switch command {
                 case .scroll(let d, let n):
@@ -437,7 +443,7 @@ final class Session: ObservableObject {
                 let reply = try await assistant.send(text, jpeg: picture)
                 lastUsed = Date()
                 // If it did something else too, show what. Otherwise its "I've stopped" adds nothing.
-                if ending, talking { return pauseListening(after: steps > 0 && !reply.isEmpty ? reply : nil) }
+                if ending, talking { ending = false; quiet = true; return pauseListening(after: steps > 0 && !reply.isEmpty ? reply : nil) }
                 phase = .done(reply.isEmpty ? "Done." : reply)
                 if preferences.speakReplies { voice.speak(AVSpeechUtterance(string: reply)) }
             } catch {

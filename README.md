@@ -64,7 +64,7 @@ Apple's recognizer works right away. Settings can also download Parakeet v3 (abo
 
 ## The bar
 
-In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc, or say "stop", "stop listening" or "pause listening". It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
+In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc or say "stop". Say "stop listening" or "pause listening" to end it and hide Tandem too. It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
 
 "Pause listening" is your own phrase: change it under **Stop when I say** in Settings, or clear it to turn it off. "Stop listening" always works, and is easier for speech recognizers to hear. It works when it's all you say, so "what does pause listening do?" is still a request. If you put it another way, the AI can end voice mode for you. Tandem doesn't listen while it's working, so press Esc to interrupt it then.
 
