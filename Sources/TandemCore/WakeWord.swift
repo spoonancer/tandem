@@ -30,15 +30,23 @@ public enum WakeWord {
     }
 }
 
-/// The phrase that ends voice mode. You choose it in Settings; an empty one turns it off.
+/// The phrase that ends voice mode. You choose it in Settings; an empty one turns it off. "Stop listening" always works.
 public enum StopPhrase {
     public static let standard = "pause listening"
+    private static let always = ["stop listening", "quit listening"]
+    /// These turn a phrase around, so "start listening" is never taken for "pause listening".
+    private static let opposites: Set<String> = ["start", "keep", "begin", "resume", "restart", "continue", "still", "not", "dont", "is", "yes"]
     private static let before: Set<String> = ["ok", "okay", "please", "now", "hey", "um", "uh"]
     private static let after: Set<String> = ["please", "now", "thanks"]
 
     /// Whether the phrase was all that was said, apart from Tandem's name and a polite word or two.
     /// Talking about the phrase, or saying more after it, is an ordinary request.
     public static func matches(_ heard: String, _ phrase: String) -> Bool {
+        // People repeat themselves when they think they weren't heard.
+        let sentences = heard.split(whereSeparator: { ".!?".contains($0) }).map(String.init).filter { !words($0).isEmpty }
+        return !sentences.isEmpty && ([phrase] + always).contains { p in sentences.allSatisfy { isPhrase($0, p) } || isPhrase(heard, p) }
+    }
+    private static func isPhrase(_ heard: String, _ phrase: String) -> Bool {
         let wanted = words(phrase)
         var said = words(heard)
         guard !wanted.isEmpty else { return false }
@@ -63,9 +71,19 @@ public enum StopPhrase {
             .map { $0.filter { $0.isLetter || $0.isNumber } }.filter { !$0.isEmpty }
     }
     /// Spaces don't count, and a longer phrase may have one letter heard wrong.
-    private static func same(_ a: [String], _ b: [String]) -> Bool {
-        let a = a.joined(), b = b.joined()
-        return a == b || (b.count >= 8 && nearlyEqual(a, b))
+    private static func same(_ x: [String], _ y: [String]) -> Bool {
+        let a = x.joined(), b = y.joined()
+        return a == b || (b.count >= 8 && nearlyEqual(a, b)) || misheard(x, y)
+    }
+    /// Short words lose their first sound easily: Parakeet writes "pause listening" as "cause", "who's" or "for's listening".
+    /// So one short word may differ if it ends in the same hiss and the rest is right.
+    private static func misheard(_ said: [String], _ wanted: [String]) -> Bool {
+        guard said.count == wanted.count, wanted.count > 1 else { return false }
+        let wrong = said.indices.filter { said[$0] != wanted[$0] }
+        guard wrong.count == 1, let i = wrong.first, !opposites.contains(said[i]), said[i].count <= 6, wanted[i].count <= 6,
+              wanted.indices.filter({ $0 != i }).contains(where: { wanted[$0].count >= 6 }) else { return false }
+        func hisses(_ w: String) -> Bool { ["s", "z", "se", "ze", "ce"].contains { w.hasSuffix($0) } }
+        return hisses(said[i]) && hisses(wanted[i])
     }
 }
 

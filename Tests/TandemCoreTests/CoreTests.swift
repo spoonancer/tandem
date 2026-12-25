@@ -228,9 +228,29 @@ struct ParsingTests {
         }
     }
     @Test func stopPhraseHasToBeAllYouSay() {
-        for said in ["", "Pause", "Listening", "Tandem", "Please", "Pause the music", "What does pause listening do?", "Pause listening to the podcast", "Don't pause listening", "Start listening", "Stop"] {
+        for said in ["", "Pause", "Listening", "Tandem", "Please", "Pause the music", "What does pause listening do?", "Pause listening to the podcast", "Don't pause listening", "Start listening", "Stop", "Keep listening", "Resume listening", "Is listening", "Still listening?", "Stop listening to the podcast", "Who's calling?", "Hold on", "Open Music. Pause listening."] {
             #expect(!StopPhrase.matches(said, StopPhrase.standard), "\(said)")
         }
+    }
+    /// What Parakeet really wrote for "pause listening" in different voices.
+    @Test func stopPhraseSurvivesMishearing() {
+        for said in ["Cause listening.", "Who's listening?", "For's listening.", "Forz listening.", "Hos listening.", "Paws listening", "Pause listening. Pause listening."] {
+            #expect(StopPhrase.matches(said, StopPhrase.standard), "\(said)")
+        }
+    }
+    @Test func stopListeningAlwaysWorks() {
+        for phrase in ["", StopPhrase.standard, "that's all"] { for said in ["Stop listening.", "Tandem, stop listening!", "Okay, stop listening please", "Stop listening. Stop listening."] { #expect(StopPhrase.matches(said, phrase), "\(said)") } }
+    }
+    @MainActor @Test func theAICanEndVoiceMode() async throws {
+        let b = Toolbox(hands: FakeHands(), ask: { _ in true }, onStep: { _ in })
+        _ = try await b.begin()
+        #expect(await b.call("stop_listening", [:]).text.contains("already off"))
+        var ended = 0
+        b.onStopListening = { ended += 1; return true }
+        #expect(await !b.call("stop_listening", [:]).isError)
+        #expect(ended == 1)
+        b.end()
+        #expect(await b.call("stop_listening", [:]).isError && ended == 1)  // not after you've stopped it
     }
     @Test func stopPhraseCanBeAnything() {
         #expect(StopPhrase.matches("That's all.", "that’s all"))

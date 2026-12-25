@@ -64,13 +64,13 @@ Apple's recognizer works right away. Settings can also download Parakeet v3 (abo
 
 ## The bar
 
-In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc, or say "stop" or "pause listening". It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
+In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc, or say "stop", "stop listening" or "pause listening". It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
 
-"Pause listening" is your own phrase: change it under **Stop when I say** in Settings, or clear it to turn it off. It works when it's all you say, so "what does pause listening do?" is still a request. Tandem doesn't listen while it's working, so press Esc to interrupt it then.
+"Pause listening" is your own phrase: change it under **Stop when I say** in Settings, or clear it to turn it off. "Stop listening" always works, and is easier for speech recognizers to hear. It works when it's all you say, so "what does pause listening do?" is still a request. If you put it another way, the AI can end voice mode for you. Tandem doesn't listen while it's working, so press Esc to interrupt it then.
 
 To start voice mode without a click, turn on **Start when I say "Tandem"** in Settings. Say "Tandem" and then your request, or both in one breath: "Tandem, open my calendar". It's off by default because the microphone has to stay on to hear you, and macOS shows its orange dot the whole time. What it hears is turned into text on your Mac and is dropped unless it starts with "Tandem".
 
-After a task, the reply stays up long enough to read, then the bar shrinks to its icon. Point at it to keep it open. Click the icon to open it again, or drag it anywhere. Problems and questions stay up. Clicking the icon in the bar shrinks it right away. Clicking Tandem in the menu bar or Dock hides or shows it, and the Dock icon turns into a V while the chat is open; right-click the menu bar icon for Settings and Quit.
+After a task, the reply stays up long enough to read, then the bar shrinks to its icon. Point at it to keep it open. Click the icon to open it again, or drag it anywhere. Problems and questions stay up. Clicking the icon in the bar shrinks it right away. While Tandem is up, as the bar or just its icon, its menu bar and Dock icons turn into a V. Clicking either one hides it, and clicking again brings it back the way you left it; right-click the menu bar icon for Settings and Quit.
 
 ## Safety
 

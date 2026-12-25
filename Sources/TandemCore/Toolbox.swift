@@ -35,6 +35,8 @@ public final class Toolbox {
     public var policy = RiskPolicy()
     /// Set for models that give positions as 0 to 1000 instead of pixels.
     public var thousandths = false
+    /// Ends voice mode once this request is done. Returns false if it's already off.
+    public var onStopListening: () -> Bool = { false }
 
     private var geometry: ScreenGeometry?
     /// Goes up with every request and every stop, so work from an old one can't carry on.
@@ -99,6 +101,9 @@ public final class Toolbox {
                 try await confirm(what, mine)
                 approvedStep = true
                 return ToolOutput("The user said yes to this one step.")
+            case "stop_listening":
+                guard onStopListening() else { return ToolOutput("Voice mode is already off, so you aren't listening.") }
+                return ToolOutput("Voice mode ends when you reply. Finish anything else they asked for, then reply in a few words.")
             case "act":
                 return await act(input, mine)
             default: break
@@ -234,6 +239,10 @@ public final class Toolbox {
     - Call one tool at a time. Zoom in when text is too small to read.
     - The user is working on this Mac too. Do only what they asked, and leave their other windows and tabs alone.
 
+    Listening:
+    - Spoken requests are written down by a speech recognizer, which mishears. If one makes no sense, consider what it sounds like.
+    - If they want you to stop, pause or quit listening, in any words, call stop_listening. Saying you've stopped doesn't stop anything. "Pause listening" is often misheard, as in "how listening" or "hard listening".
+
     Asking first:
     - Call ask_first immediately before anything that's hard to undo or that reaches other people: sending, posting, buying, booking, deleting, overwriting, signing up, accepting terms, changing account or system settings. Say exactly what will happen, including names, amounts and recipients.
     - Looking, scrolling, opening things and typing a draft don't need it.
@@ -270,6 +279,7 @@ public final class Toolbox {
                 ] as JSON] as JSON] as JSON], ["actions"]),
             tool("point_at", "Point at a spot on the screen, without clicking, to show the user where something is.",
                  ["coordinate": point, "label": ["type": "string", "description": "Two to five words to show beside the pointer"]], ["coordinate", "label"]),
+            tool("stop_listening", "End voice mode, so the microphone stops taking requests. Use it only when the user wants you to stop listening.", [:], []),
             tool("ask_first", "Ask the user to approve one consequential step, right before you take it.",
                  ["action": ["type": "string", "description": "What will happen, in one short sentence starting with a verb"]], ["action"]),
         ]

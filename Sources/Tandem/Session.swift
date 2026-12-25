@@ -48,6 +48,8 @@ final class Session: ObservableObject {
     private var porchRound = 0
     private var watchers = Set<AnyCancellable>()
     private var lastHeard = Date()
+    /// The AI understood that you want voice mode to end after this request.
+    private var ending = false
     /// Counts each time the microphone opens. Words that arrive late belong to an earlier request, and are dropped.
     private var round = 0
     private var pen: Task<Void, Never>?
@@ -75,6 +77,11 @@ final class Session: ObservableObject {
         self.hands = hands
         if let hands {
             toolbox = Toolbox(hands: hands, ask: { [weak self] in await self?.ask($0) ?? false }, onStep: { [weak self] in self?.show($0) })
+            toolbox?.onStopListening = { [weak self] in
+                guard let self, talking else { return false }
+                ending = true
+                return true
+            }
         }
     }
 
@@ -181,14 +188,15 @@ final class Session: ObservableObject {
         if finishing, phase == .listening, hearing == .apple ? !heard.isEmpty : ears.spoke { finishListening() } else { stopListening() }
     }
 
-    /// You said the stop phrase. Voice mode ends and the icon stays, saying how to start again.
-    private func pauseListening() {
+    /// You asked to stop listening. Voice mode ends and the icon stays, saying how to start again.
+    private func pauseListening(after answer: String? = nil) {
         stopListening()
         stopTalking()
         phase = .idle
         shrinking?.cancel()
         compact = true
-        write(preferences.wakeWord ? "Voice mode is off. Say “Tandem” to start again." : "Voice mode is off.")
+        let off = preferences.wakeWord ? "Voice mode is off. Say “Tandem” to start again." : "Voice mode is off."
+        write(answer.map { $0 + "\n" + off } ?? off)
         eraseSoon()
     }
 
@@ -384,6 +392,7 @@ final class Session: ObservableObject {
         draft = ""
         heard = text
         steps = 0
+        ending = false
         releaseKeyboard()
         hands.pointer.hide()
 
@@ -427,6 +436,8 @@ final class Session: ObservableObject {
                 requests += 1
                 let reply = try await assistant.send(text, jpeg: picture)
                 lastUsed = Date()
+                // If it did something else too, show what. Otherwise its "I've stopped" adds nothing.
+                if ending, talking { return pauseListening(after: steps > 0 && !reply.isEmpty ? reply : nil) }
                 phase = .done(reply.isEmpty ? "Done." : reply)
                 if preferences.speakReplies { voice.speak(AVSpeechUtterance(string: reply)) }
             } catch {

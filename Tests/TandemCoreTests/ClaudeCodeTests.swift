@@ -109,7 +109,7 @@ struct ClaudeCodeTests {
         // Only Tandem's tools are on offer.
         let names = Set((r[0]["tools"] as? [JSON] ?? []).compactMap { $0["name"] as? String })
         print("TOOLS", names.sorted())
-        #expect(names == Set(["look", "zoom", "act", "point_at", "ask_first"].map { "mcp__tandem__" + $0 }))
+        #expect(names == Set(["look", "zoom", "act", "point_at", "stop_listening", "ask_first"].map { "mcp__tandem__" + $0 }))
         // Pictures have to arrive untouched, or every click would land in the wrong place.
         func pictures(_ v: Any) -> [String] {
             if let d = v as? JSON { if d["type"] as? String == "base64", let s = d["data"] as? String { return [s] }; return d.values.flatMap(pictures) }

@@ -209,7 +209,7 @@ struct SpeechSection: View {
             if preferences.speechModel != .apple { status(preferences.speechModel) }
             Toggle(isOn: $preferences.wakeWord) { Text("Start when I say “Tandem”"); Text("Keeps your microphone on to hear it, which can make Bluetooth headphones sound worse. What it hears stays on this Mac.") }
             if let p = preferences.wakeProblem { Text(p).foregroundStyle(.red) }
-            TextField(text: $preferences.stopPhrase, prompt: Text("Off")) { Text("Stop when I say"); Text("Ends voice mode without closing Tandem. Saying “stop” always works too.") }
+            TextField(text: $preferences.stopPhrase, prompt: Text("Off")) { Text("Stop when I say"); Text("Ends voice mode without closing Tandem. “Stop listening” always works too.") }
             if let p = StopPhrase.problem(with: preferences.stopPhrase) { Text(p).foregroundStyle(.red) }
             Toggle("Start listening when the bar opens", isOn: $preferences.listenOnOpen)
             Toggle("Read replies aloud", isOn: $preferences.speakReplies)

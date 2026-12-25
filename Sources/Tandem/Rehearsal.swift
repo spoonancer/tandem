@@ -19,6 +19,38 @@ enum Rehearsal {
     }
     private static var watchers = Set<AnyCancellable>()
 
+    /// --clicks: shrinks, hides and reopens Tandem as if you clicked its icons, and prints what's on screen after each.
+    /// Leaves your keyboard alone while it does.
+    static let isClicking = CommandLine.arguments.contains("--clicks")
+    static func clicks(_ session: Session, click: @escaping @MainActor () -> Void, looks: @escaping @MainActor () -> String) {
+        Task { @MainActor in
+            @MainActor func step(_ name: String, _ body: @MainActor () -> Void) async {
+                MainActor.assertIsolated()
+                body()
+                try? await Task.sleep(for: .seconds(1.1))
+                print("\(name): \(looks())"); fflush(stdout)
+            }
+            await step("start") {}
+            await step("type a draft") { session.draft = "half a thought" }
+            await step("shrink to the icon") { session.tapIcon() }
+            await step("click the Dock") { click() }
+            await step("click the Dock") { click() }
+            await step("open the icon") { session.tapIcon() }
+            await step("click the Dock") { click() }
+            await step("click the Dock") { click() }
+            await step("get a reply") { session.draft = ""; session.phase = .done("It’s open in Preview.") }
+            await step("click the Dock") { click() }
+            await step("click the Dock") { click() }
+            for i in 1...12 { session.draft = "draft \(i)"; click(); try? await Task.sleep(for: .milliseconds(i % 3 == 0 ? 120 : 600)) }
+            await step("twelve quick clicks") {}
+            await step("start work, shrunk") { session.phase = .working; session.compact = true }
+            await step("click the Dock") { click() }
+            await step("finish while hidden") { session.phase = .done("All done.") }
+            await step("click the Dock") { click() }
+            exit(0)
+        }
+    }
+
     static func run(_ session: Session) {
         let start = Date()
         func log(_ s: String) { print(String(format: "%5.2f ", Date().timeIntervalSince(start)) + s); fflush(stdout) }

@@ -20,7 +20,7 @@ import Testing
         #expect(last.map { $0["role"] as! String } == ["system", "user", "assistant", "tool", "user"])
         #expect(((last[2]["tool_calls"] as! [JSON])[0]["extra_content"] as? JSON)?["signature"] as? String == "keep me")
         #expect(pictures(api.requests[1]) == 2)
-        #expect((api.requests[0]["tools"] as! [JSON]).count == 5)
+        #expect((api.requests[0]["tools"] as! [JSON]).count == 6)
     }
 
     @Test func convertsThousandths() async throws {

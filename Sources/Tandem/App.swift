@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// On screen, or on its way there. The window itself lingers while it animates out.
     private var shown = false
     private var leaving: Task<Void, Never>?
+    /// How it looked when you hid it, so it comes back the same.
+    private var leftAsIcon = false
+    private var leftPhase = Session.Phase.idle
+    private let menuIcons = (away: Look.menuBar(Look.parachute), up: Look.menuBar(Look.chevron))
     /// The app you were in, to hand the keyboard back to.
     private var lastApp: NSRunningApplication?
 
@@ -74,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater.start()
         // Back from an update nobody was watching, so stay out of the way.
         if CommandLine.arguments.contains("--updated") { return }
+        if Rehearsal.isClicking { appear(keyboard: false); return Rehearsal.clicks(session, click: showOrHide) { self.looks } }
         if Rehearsal.listener != nil { appear(keyboard: false, asIcon: true); return Rehearsal.run(session) }
         // Shows the bar finishing something, without doing anything.
         if CommandLine.arguments.contains("--demo") {
@@ -158,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [self] in
             guard shown else { return }
             if !asIcon { session.expand() }
-            if keyboard { bar.acceptsKeyboard = true; bar.makeKeyAndOrderFront(nil) }
+            if keyboard { bar.acceptsKeyboard = true; if !Rehearsal.isClicking { bar.makeKeyAndOrderFront(nil) } }
             updateIcons()
         }
         updateIcons()
@@ -170,6 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shown = false
         session.stopTalking()
         session.stopListening()
+        leftAsIcon = session.compact
+        leftPhase = session.phase
         session.compact = true
         hands.pointer.hide()
         updateIcons()
@@ -182,7 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             releaseKeyboard()
             bar.orderOut(nil)
             bar.alphaValue = 1
-            session.clear()
         }
     }
 
@@ -198,14 +204,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What a click on the menu bar or Dock icon does.
     @objc private func showOrHide() {
-        if shown && !session.compact { hideBar() } else { expandBar() }
+        if shown { hideBar() } else { reopen() }
     }
 
-    /// The Dock shows the V while the chat is open and the parachute when it isn't. Everywhere else is always the parachute.
+    /// Comes back the way you left it: the bar with its last reply, or just the icon.
+    private func reopen() {
+        // If something finished while it was hidden, open up to show how it went.
+        let asIcon = leftAsIcon && session.phase == leftPhase
+        appear(keyboard: !asIcon && !session.isBusy, asIcon: asIcon)
+        // An icon has nothing to type into, so the app you were in keeps the keyboard.
+        if asIcon { Task { try? await Task.sleep(for: .milliseconds(200)); if shown, session.compact { releaseKeyboard() } } }
+    }
+
+    /// The Dock and menu bar show the V, which hides Tandem, while it's up as either the bar or its icon.
+    /// The floating icon itself is always the parachute.
     private func updateIcons() {
-        let open = shown && !session.compact
-        NSApp.applicationIconImage = open ? Look.chevron : Look.parachute
-        item.button?.toolTip = open ? "Hide Tandem" : "Show Tandem"
+        NSApp.applicationIconImage = shown ? Look.chevron : Look.parachute
+        item.button?.image = shown ? menuIcons.up : menuIcons.away
+        item.button?.toolTip = shown ? "Hide Tandem" : "Show Tandem"
+    }
+
+    /// For rehearsals: what's on screen, in words.
+    private var looks: String {
+        "\(bar.isVisible ? session.compact ? "icon" : "bar" : "hidden"), menu bar \(item.button?.image === menuIcons.up ? "arrow" : "parachute"), cursor \(bar.firstResponder is NSText ? "in the field" : "away"), reply \(session.phase), draft \"\(session.draft)\""
     }
 
     private func place() {
@@ -243,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeMenus() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Look.menuBar(Look.parachute)
+        item.button?.image = menuIcons.away
         item.button?.setAccessibilityLabel("Tandem")
         let menu = NSMenu()
         let open = menu.addItem(withTitle: "Open Tandem", action: #selector(openBar), keyEquivalent: " ")
