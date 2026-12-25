@@ -36,8 +36,16 @@ class Listener: @unchecked Sendable {
 
     /// `onText` is called only for Apple's recognizer, which writes as you talk. The others read `recording()`.
     func start(_ model: SpeechModel, onText: @escaping @Sendable (String) -> Void, onSound: @escaping @Sendable (_ rms: Float, _ seconds: Double) -> Void) throws {
+        try start(model, overSound: false, onText: onText, onSound: onSound)
+    }
+
+    /// `overSound` takes this Mac's own sound out of what the microphone hears, as a call does.
+    func start(_ model: SpeechModel, overSound: Bool, onText: @escaping @Sendable (String) -> Void, onSound: @escaping @Sendable (_ rms: Float, _ seconds: Double) -> Void) throws {
         stop()
         let input = engine.inputNode
+        if input.isVoiceProcessingEnabled != overSound { try? input.setVoiceProcessingEnabled(overSound) }
+        // Calls turn everything else down. Keep that as slight as it goes.
+        if input.isVoiceProcessingEnabled { input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min) }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem.noMicrophone }
         lock.withLock { samples = []; rate = format.sampleRate }
@@ -63,7 +71,12 @@ class Listener: @unchecked Sendable {
         }
         tapped = true
         engine.prepare()
-        do { try engine.start() } catch { stop(); throw Problem.noMicrophone }
+        do { try engine.start() } catch {
+            stop()
+            // Not every microphone and speaker can be paired up for it.
+            guard overSound else { throw Problem.noMicrophone }
+            try start(model, overSound: false, onText: onText, onSound: onSound)
+        }
     }
 
     func forgetEverything() { lock.withLock { samples = [] } }
@@ -94,6 +107,10 @@ class Listener: @unchecked Sendable {
         private let lock = NSLock()
         private var done = false
         func run(_ body: () -> Void) { if lock.withLock({ defer { done = true }; return !done }) { body() } }
+    }
+
+    func keepLast(_ seconds: Double) {
+        lock.withLock { if Double(samples.count) > rate * seconds { samples.removeFirst(samples.count - Int(rate * seconds)) } }
     }
 
     /// Drops all but the last second. While voice mode waits for you, there's no reason to keep silence.

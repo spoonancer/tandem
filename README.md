@@ -77,6 +77,8 @@ In voice mode, Tandem keeps listening while it works:
 | "Tandem, no, the other tab" | It pauses, then carries on with your correction. |
 | "Tandem, then open my calendar" | That waits, and runs next. "Next", "after that" and "when you're done" work too. |
 
+**Videos and music.** While your Mac plays sound out loud, Tandem ignores anything that doesn't start with "Tandem", so a video can't give it orders. Say the name and the request together: "Tandem, open my calendar". The stops still work. To know that something is playing, Tandem measures how loud your Mac's sound is. It doesn't record it. Sound from a TV or another device can't be told apart this way.
+
 It does one task at a time. Only the two stops work without "Tandem", so other voices can't steer it; you can drop the name in Settings. If Tandem asks you to approve something, that still takes a click. It ignores the microphone while reading a reply aloud. Esc stops everything, as always.
 
 To start voice mode without a click, turn on **Start when I say "Tandem"** in Settings. Say "Tandem" and then your request, or both in one breath: "Tandem, open my calendar". It's off by default because the microphone has to stay on to hear you, and macOS shows its orange dot the whole time. What it hears is turned into text on your Mac and is dropped unless it starts with "Tandem".

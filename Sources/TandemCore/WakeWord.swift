@@ -22,6 +22,47 @@ public enum WakeWord {
         return c.uppercased() + rest.dropFirst()
     }
 
+    /// Words that come before a tandem you can ride, or "in tandem".
+    private static let ordinary: Set<String> = ["a", "an", "at", "as", "one", "another", "the", "this", "that", "our", "my", "your", "his", "her", "their", "in", "on", "by", "of", "for", "with", "to", "and", "or", "rented", "first"]
+
+    /// How a request starts, when the name runs straight into it.
+    private static let openers: Set<String> = ["what", "whats", "whos", "whens", "wheres", "hows", "open", "close", "show", "turn", "search", "find", "click", "type", "scroll"]
+
+    /// Finds a request in the middle of other talk, such as a video. Only the sentence that starts with the name counts.
+    /// It's complete once something follows it; until then you may still be speaking.
+    /// `cut` means the sound starts mid-sentence, so a name right at the start could be the end of "we rented a tandem".
+    public static func spot(in heard: String, cut: Bool = false) -> (request: String, complete: Bool)? {
+        let words = heard.split(whereSeparator: \.isWhitespace).map(String.init)
+        func ends(_ w: String) -> Bool { w.last.map { ".!?…".contains($0) } ?? false }
+        for i in words.indices.reversed() {
+            let word = words[i].lowercased().filter(\.isLetter)
+            guard sounds(like: word) else { continue }
+            // Talking over someone runs your name onto their sentence: "the best pasta in the whole tandem. What's on Friday?"
+            // So a break after the name counts as well as one before it, but not in "a tandem bike" or "on the tandem, we".
+            var start = i
+            if i > 0, greetings.contains(words[i - 1].lowercased().filter(\.isLetter)) { start = i - 1 }
+            let before = start > 0 ? words[start - 1].lowercased().filter(\.isLetter) : ""
+            // "Today we tandem stop. After that": the same thing with no break written down. Stopping by mistake does little harm.
+            let next = i + 1 < words.count ? words[i + 1] : ""
+            let stops = next.lowercased().filter(\.isLetter) == "stop" && (ends(next) || i + 2 == words.count || words[i + 2].lowercased().hasPrefix("listening")) && !ordinary.contains(before)
+            // "Today we tandem what's on Friday?" Hardly anyone says that about a bike.
+            let asks = word == name && openers.contains(next.lowercased().filter { $0.isLetter }) && !ordinary.contains(before)
+            if cut, start == 0 { continue }
+            guard stops || asks || start == 0 || ends(words[start - 1]) || (words[i].last.map { ",.!?…".contains($0) } == true && !ordinary.contains(before)) else { continue }
+            // "Tandem. Open my calendar." is one request said with a pause.
+            var end = i + 1
+            while end < words.count, !ends(words[end]) { end += 1 }
+            guard let r = request(in: words[i...min(end, words.count - 1)].joined(separator: " ")) else { continue }
+            return (r, end + 1 < words.count)
+        }
+        return nil
+    }
+
+    /// Whether the name comes up at all, meant for Tandem or not.
+    public static func mentioned(in heard: String) -> Bool {
+        heard.split(whereSeparator: \.isWhitespace).contains { sounds(like: $0.lowercased().filter(\.isLetter)) }
+    }
+
     /// Allows for one letter heard wrong.
     private static func sounds(like word: String) -> Bool {
         if word == name { return true }

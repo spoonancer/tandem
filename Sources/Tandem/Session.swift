@@ -42,7 +42,28 @@ final class Session: ObservableObject {
     private let listener: Listener
     /// Listens for the wake word when nothing's happening, and for interruptions while a task runs in voice mode.
     private let porch: Listener
-    private enum Duty { case wake, task }
+    private enum Duty { case wake, task, overSound }
+    private let playback = Playback()
+    /// This Mac is playing something the microphone can pick up, so requests need the name.
+    private var playing = false
+    private var porchOverSound = false
+    private var porchOpened = Date()
+    private var echoFailed = false
+    /// Heard the name in the middle of other sound, and waiting for the rest.
+    private var spotted = false
+    /// The kept sound starts mid-sentence.
+    private var trimmed = false
+    /// When the name last came up in the middle of the video's own talk.
+    private var mentionedAt = Date.distantPast
+    /// The request as heard so far, after the name.
+    private var caught: String?
+    /// Seconds of sound since the last look for the name.
+    private var unread = 0.0
+    private var hinted = false
+    /// Voice mode is ending with a phrase that may have a video in it.
+    private var mixed = false
+    /// When the current phrase began.
+    private var phraseBegan = Date()
     private var porchEars = EndOfSpeech()
     private var waiting: Duty?
     /// Phrases being turned into text right now.
@@ -108,24 +129,30 @@ final class Session: ObservableObject {
     /// Turns the wake word on and off as the setting and Tandem's work change.
     func startWaiting() {
         Publishers.CombineLatest3($phase, $talking, preferences.$wakeWord).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.tend() }.store(in: &watchers)
+        Timer.publish(every: 0.25, tolerance: 0.05, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.watchForSound() }.store(in: &watchers)
         // Changing headphones or waking from sleep can stop the sound without a word.
         Timer.publish(every: 15, tolerance: 5, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             guard let self else { return }
-            if waiting != nil, Date().timeIntervalSince(porchHeard) > 5 { stopWaiting() }
+            if waiting != nil, Date().timeIntervalSince(max(porchHeard, porchOpened)) > 5 { stopWaiting() }
             tend()
         }.store(in: &watchers)
     }
 
     private func tend() {
-        let should: Duty? = talking && isBusy && !ending ? .task : preferences.wakeWord && !talking && !isBusy && phase != .listening ? .wake : nil
+        let should: Duty? = talking && isBusy && !ending ? .task
+            : talking && phase == .listening && playing ? .overSound
+            : preferences.wakeWord && !talking && !isBusy && phase != .listening ? .wake : nil
         guard should != waiting else { return }
         stopWaiting()
         guard let should else { return }
         waiting = should
-        let round = porchRound
+        let round = porchRound, overSound = playing && !echoFailed
+        porchOverSound = playing
+        porchOpened = Date()
         Task {
             let model = preferences.speech.isDownloaded(preferences.speechModel) ? preferences.speechModel : .apple
             guard await porch.authorize(model) else {
+                if should == .overSound { return fail(Listener.Problem.denied(needsSpeech: model == .apple).localizedDescription) }
                 guard should == .wake else { return }
                 preferences.wakeWord = false
                 preferences.wakeProblem = "Turn on Hear you below first, then switch this on again."
@@ -133,11 +160,47 @@ final class Session: ObservableObject {
             }
             guard waiting == should, round == porchRound else { return }
             porchEars = Self.freshEars
-            porchHeard = Date()
+            porchHeard = Date.distantPast
             // Only records. Nothing is turned into text until there's been a phrase.
-            do { try porch.start(.parakeet, onText: { _ in }, onSound: { rms, seconds in Task { @MainActor in if round == self.porchRound { self.overhear(rms, seconds, model) } } }) }
+            do { try porch.start(.parakeet, overSound: overSound, onText: { _ in }, onSound: { rms, seconds in Task { @MainActor in if round == self.porchRound { self.overhear(rms, seconds, model) } } }) }
             catch { waiting = nil }  // no microphone right now; the timer tries again
         }
+    }
+
+    /// Checks a few times a second whether a video or the like has started or stopped, while the microphone is on.
+    private func watchForSound() {
+        guard talking || waiting != nil else { playing = false; return playback.stop() }
+        guard Rehearsal.listener == nil || Rehearsal.clip != nil else { return }
+        playback.start(only: Rehearsal.clip)
+        if voice.isSpeaking { playback.forget() }
+        let was = playing
+        playing = playback.isOn
+        // Some microphones give nothing with echo cancellation on. Do without it then.
+        if waiting != nil, porchOverSound, !echoFailed, porchHeard == .distantPast, Date().timeIntervalSince(porchOpened) > 2.5 {
+            echoFailed = true
+            stopWaiting()
+            tend()
+        }
+        if waiting == .overSound, Date().timeIntervalSince(lastHeard) > Self.patience { return stopTalking() }
+        guard playing != was else { return }
+        if talking, phase == .listening, status.isEmpty {
+            if playing {
+                silence?.cancel()
+                listener.stop()
+                round += 1
+                level = 0
+                // What was heard so far was the video.
+                heard = ""
+                ears = EndOfSpeech()
+                ears.patience = 50
+                tend()
+                if !hinted { hinted = true; write("Something’s playing, so start with “Tandem”."); eraseSoon() }
+            } else {
+                stopWaiting()
+                phase = .idle
+                hear()
+            }
+        } else if waiting != nil { stopWaiting(); tend() }
     }
     private static var freshEars: EndOfSpeech { var e = EndOfSpeech(); e.pause = 0.6; e.patience = .infinity; return e }
 
@@ -146,35 +209,116 @@ final class Session: ObservableObject {
         if waiting == .task { level = 0 }
         waiting = nil
         porchRound += 1
+        caught = nil
         deciphering = 0
         named = .distantPast
         porch.stop()
-        porch.forgetEverything()
-        porchEars = Self.freshEars
+        freshPhrase()
     }
 
     private func overhear(_ rms: Float, _ seconds: Double, _ model: SpeechModel) {
-        guard let duty = waiting else { return }
+        guard waiting != nil else { return }
         porchHeard = Date()
         // Replies read aloud would sound like someone talking to it.
         guard !voice.isSpeaking, Date() > chiming else { porchEars = Self.freshEars; level = 0; return porch.forgetEverything() }
-        if duty == .task { follow(rms) }
+        // A video shouldn't make it glow. Your name for it does.
+        if playing { level = spotted ? 0.7 : 0 } else if waiting == .task { follow(rms) }
         let verdict = porchEars.add(rms, seconds: seconds)
-        if !porchEars.spoke { return porch.forgetSilence() }
-        guard verdict == .finished else { return }
-        let phrase = porch.recording(), round = porchRound
-        porch.forgetEverything()
-        porchEars = Self.freshEars
-        // Long talk isn't a request.
-        guard phrase.count < 16000 * 20 else { return }
+        if !porchEars.spoke { unread = 0; return porch.forgetSilence() }
+        unread += seconds
+        if verdict == .finished {
+            let phrase = porch.recording()
+            freshPhrase()
+            // Long talk isn't a request, unless it's a video with a request in it.
+            if playing || phrase.count < 16000 * 20 { read(phrase, model, finished: true) }
+        } else if playing, unread > 1.5, deciphering == 0 {
+            // A video may never pause, so look for the name as it goes.
+            unread = 0
+            read(porch.recording(), model, finished: false)
+        }
+    }
+    private func freshPhrase() { porch.forgetEverything(); porchEars = Self.freshEars; unread = 0; spotted = false; trimmed = false; if deciphering == 0 { caught = nil } }
+
+    private func read(_ sound: [Float], _ model: SpeechModel, finished: Bool) {
+        let duty = waiting, round = porchRound, wasCut = trimmed
         deciphering += 1
         Task {
-            let raw = model == .apple ? await Listener.appleText(phrase) : (try? await preferences.speech.transcriber(model).transcribe(phrase)) ?? ""
+            func words(_ s: [Float]) async -> String { model == .apple ? await Listener.appleText(s) : (try? await preferences.speech.transcriber(model).transcribe(s)) ?? "" }
+            var raw = await words(sound)
+            // Under a loud video the name can go missing from a long stretch and still be there in a short one.
+            var cut = wasCut
+            // The name inside the video's own sentence. That settles it: what follows isn't yours.
+            var theirs = false
+            if playing, WakeWord.spot(in: Transcript.clean(raw), cut: cut) == nil {
+                theirs = WakeWord.mentioned(in: raw)
+                if theirs { mentionedAt = Date() }
+                else if sound.count > 16000 * 4 {
+                    let short = await words(Array(sound.suffix(16000 * 4)))
+                    let trusted = Date().timeIntervalSince(mentionedAt) > 12
+                    if WakeWord.spot(in: Transcript.clean(short), cut: !trusted) != nil { raw = short; cut = !trusted }
+                }
+            } else if playing, finished, !spotted, sound.count > 16000 * 2 {
+                // Nothing more is coming to check it against, so listen again from a little later.
+                let again = await words(Array(sound.dropFirst(12000)))
+                theirs = WakeWord.mentioned(in: again) && WakeWord.spot(in: Transcript.clean(again), cut: true) == nil && WakeWord.request(in: again) == nil
+            }
             guard waiting == duty, round == porchRound else { return }
             deciphering -= 1
             let text = Transcript.clean(raw)
-            if duty == .task { interject(text) } else if let request = WakeWord.request(in: text) { wake(request) }
+            if Rehearsal.clip != nil { print("      heard\(finished ? ", finished" : ""): \(text)"); fflush(stdout) }
+            guard playing else {
+                // Without a video, a phrase counts only once it's finished.
+                guard finished else { return }
+                if duty == .task { interject(text) } else if duty == .wake, let request = WakeWord.request(in: text) { wake(request) }
+                return
+            }
+            if theirs {
+                spotted = false
+                caught = nil
+                if !finished { porch.keepLast(5); trimmed = true }
+            } else if let found = WakeWord.spot(in: text, cut: cut) {
+                let what = Interjection.sort("Tandem, " + found.request, stopPhrase: preferences.stopPhrase, nameNeeded: true)
+                let stops = what == .stop || what == .stopListening
+                // One hearing can be wrong, so a request needs a second. Stopping doesn't: it does no harm.
+                if !finished, !stops, !spotted || !found.complete && sound.count < 16000 * 15 {
+                    spotted = true
+                    if found.complete { caught = found.request }
+                    return
+                }
+                if !finished { freshPhrase() }
+                caught = nil
+                heed(found.request, duty)
+            } else if let request = caught {
+                // The name went missing this time, but nothing spoke against it.
+                if !finished { freshPhrase() }
+                caught = nil
+                heed(request, duty)
+            } else if finished { if duty != .wake { heed(stop: text, duty) } }
+            // Enough that a name cut off at the start of one look is whole in the one before.
+            else { porch.keepLast(5); trimmed = true }
         }
+    }
+
+    /// You said "Tandem" over other sound.
+    private func heed(_ request: String, _ duty: Duty?) {
+        // What follows could be the video, so the request has to come with the name.
+        if request.isEmpty, duty != .wake { write("Say it together, like “Tandem, open my calendar”."); return eraseSoon() }
+        switch duty {
+        case .wake: wake(request)
+        case .task: interject("Tandem, " + request)
+        case .overSound:
+            lastHeard = Date()
+            phase = .idle
+            stopWaiting()
+            submit(request, spoken: true)
+        case nil: break
+        }
+    }
+    /// The two stops work without the name, even over other sound.
+    private func heed(stop text: String, _ duty: Duty?) {
+        let what = Interjection.sort(text, stopPhrase: preferences.stopPhrase, nameNeeded: true)
+        guard what == .stop || what == .stopListening else { return }
+        if duty == .task { interject(text) } else { submit(text, spoken: true) }
     }
 
     // MARK: speaking while it works
@@ -182,7 +326,7 @@ final class Session: ObservableObject {
     /// Never two tasks at once, since they'd share one mouse and keyboard. What you say stops, corrects or follows the current one.
     private func interject(_ text: String) {
         guard isBusy, !text.isEmpty else { return }
-        let what = Interjection.sort(text, stopPhrase: preferences.stopPhrase, nameNeeded: preferences.nameWhileWorking && Date() > named)
+        let what = Interjection.sort(text, stopPhrase: preferences.stopPhrase, nameNeeded: playing || preferences.nameWhileWorking && Date() > named)
         guard what != .ignored else { return }
         named = .distantPast
         lastHeard = Date()
@@ -219,7 +363,7 @@ final class Session: ObservableObject {
     /// If you're in the middle of saying something as the task ends, let you finish.
     private func hearOut() async {
         let limit = Date().addingTimeInterval(5)
-        while waiting == .task, porchEars.spoke || deciphering > 0, Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        while waiting == .task, playing ? spotted : porchEars.spoke || deciphering > 0, Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func wake(_ request: String) {
@@ -248,6 +392,7 @@ final class Session: ObservableObject {
     func listen() {
         guard !isBusy, phase != .listening else { return }
         talking = true
+        hinted = false
         lastHeard = Date()
         erase()
         hear()
@@ -259,6 +404,8 @@ final class Session: ObservableObject {
         talking = false
         voice.stopSpeaking(at: .immediate)
         erase()
+        mixed = playing || playback.made(soundSince: phraseBegan)
+        defer { mixed = false }
         if finishing, phase == .listening, hearing == .apple ? !heard.isEmpty : ears.spoke { finishListening() } else { stopListening() }
     }
 
@@ -296,6 +443,9 @@ final class Session: ObservableObject {
         ears.patience = 50
         round += 1
         let round = round
+        phraseBegan = .distantFuture
+        // With a video on, the other microphone takes over and listens for the name.
+        if playing { return tend() }
         Task {
             guard await listener.authorize(model) else { if phase == .listening { fail(Listener.Problem.denied(needsSpeech: model == .apple).localizedDescription) }; return }
             guard phase == .listening, round == self.round else { return }
@@ -352,6 +502,7 @@ final class Session: ObservableObject {
         guard phase == .listening, !text.isEmpty else { return }
         heard = text
         lastHeard = Date()
+        phraseBegan = min(phraseBegan, Date().addingTimeInterval(-1))
         // The stop phrase needs only long enough to be sure you aren't saying more.
         waitForSilence(StopPhrase.matches(text, preferences.stopPhrase) ? 0.35 : 1.1)
     }
@@ -361,6 +512,7 @@ final class Session: ObservableObject {
         follow(rms)
         guard hearing != .apple else { return }
         if !ears.spoke { listener.forgetSilence() }
+        defer { if ears.spoke { phraseBegan = min(phraseBegan, Date().addingTimeInterval(-0.3)) } }
         switch ears.add(rms, seconds: seconds) {
         case .waiting: break
         case .finished: finishListening()
@@ -384,10 +536,12 @@ final class Session: ObservableObject {
 
     func finishListening() {
         guard phase == .listening, status.isEmpty else { return }
+        // Settled now, since ending voice mode also ends the measuring.
+        let overSound = mixed || playing || playback.made(soundSince: phraseBegan)
         guard hearing != .apple else {
             let text = heard
             stopListening()
-            if !text.isEmpty { submit(text, spoken: true) } else { hearAgain() }
+            if let request = meant(text, overSound) { submit(request, spoken: true) } else { hearAgain() }
             return
         }
         guard ears.spoke else { stopListening(); return hearAgain() }
@@ -401,11 +555,20 @@ final class Session: ObservableObject {
                 guard !Task.isCancelled, phase == .listening else { return }
                 phase = .idle
                 // A cough or a door isn't a request.
-                if !text.isEmpty { lastHeard = Date(); submit(text, spoken: true) } else { hearAgain() }
+                if let request = meant(text, overSound) { lastHeard = Date(); submit(request, spoken: true) } else { hearAgain() }
             } catch {
                 if !Task.isCancelled, phase == .listening { fail("\(hearing.title) couldn't make that out. Try again, or type instead.") }
             }
         }
+    }
+
+    /// What was asked, or nil if it wasn't you. Sound from this Mac during the phrase means it may have been a video's first words.
+    private func meant(_ text: String, _ overSound: Bool) -> String? {
+        guard !text.isEmpty else { return nil }
+        guard overSound else { return text }
+        if let found = WakeWord.spot(in: text) { return found.request.isEmpty ? nil : found.request }
+        let what = Interjection.sort(text, stopPhrase: preferences.stopPhrase, nameNeeded: true)
+        return what == .stop || what == .stopListening ? text : nil
     }
 
     func stopListening() {

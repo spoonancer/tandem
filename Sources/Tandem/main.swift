@@ -50,6 +50,21 @@ MainActor.assumeIsolated {
         app.run()
     }
     // Updates without opening anything: --update
+    // Prints how loud this Mac's own sound is for five seconds: --playing [process to measure, silenced]
+    if let i = arguments.firstIndex(of: "--playing") {
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            let playback = Playback()
+            playback.start(only: i + 1 < arguments.count ? pid_t(arguments[i + 1]) : nil)
+            print(playback.isMeasuring ? "measuring" : "guessing")
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(500))
+                print(String(format: "%.4f %@", playback.level, playback.isOn ? "playing" : "quiet")); fflush(stdout)
+            }
+            playback.stop()
+            exit(0)
+        }
+    }
     if arguments.contains("--update") {
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

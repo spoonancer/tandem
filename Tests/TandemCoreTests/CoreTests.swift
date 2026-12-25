@@ -222,6 +222,28 @@ struct ParsingTests {
     @Test func ignoresTalkThatIsNotForIt() {
         for other in ["", "Hey", "We rented a tandem bike", "Random thoughts", "Phantom", "Tan lines", "Ten them", "Hello there", "The Tandem app", "Tandoori", "Tantrum", "!!!"] { #expect(WakeWord.request(in: other) == nil, "\(other)") }
     }
+    @Test func findsARequestInsideAVideo() {
+        func spot(_ s: String) -> String? { WakeWord.spot(in: s).map { $0.request + ($0.complete ? " |" : " …") } }
+        #expect(spot("The best pasta in Rome. Tandem, open my calendar. Next we go to Trastevere.") == "Open my calendar |")
+        #expect(spot("the best pasta in Rome Tandem, open my calendar") == "Open my calendar …")
+        #expect(spot("It was great. Hey Tandem, what's on Friday? So anyway") == "What's on Friday |")
+        #expect(spot("Great. Tandem. Open my calendar.") == "Open my calendar …")
+        #expect(spot("And that's it. Tandem.") == " …")
+        #expect(spot("Today we tandem what's on my calendar for Friday? Stop by the market.") == "What's on my calendar for Friday |")
+        #expect(spot("Welcome back. Today we tandem stop. After that we rented a tandem bike.") == "Stop |")
+        // What Parakeet really wrote for someone talking over a narrator.
+        #expect(spot("For the best pasta in the whole tandem, what's on my calendar for Friday? Stop by the market early.") == "What's on my calendar for Friday |")
+        #expect(spot("The best pasta in the whole tandem. What's on my calendar for Friday? Stop by the market early.") == "What's on my calendar for Friday |")
+        for s in ["", "We rented a tandem bike in Rome.", "What time does it open? Open my calendar.", "I love the tandem, it was fun.", "Get off at the tandem stop. It is close.", "They tandem stop signs together", "Click the link below to book at tandem, delete your old plans and come to Rome.", "We took the tandem what a day", "Our tandem open top bus", "They worked in tandem. It went well.", "My first tandem, a red one, was heavy.", "A tandem jump costs more.", "Random, open my calendar"] { #expect(spot(s) == nil, "\(s)") }
+    }
+    @Test func doesNotTrustANameWhereTheSoundWasCut() {
+        // Heard for real: a video's "we rented a tandem bike and rode along the river", cut before "tandem".
+        let cut = "Tandem. Bike and rode along the river. Can you guess how much it cost?"
+        #expect(WakeWord.spot(in: cut, cut: true) == nil)
+        #expect(WakeWord.spot(in: "In Rome. Tandem, open my calendar.", cut: true)?.request == "Open my calendar")
+        #expect(WakeWord.mentioned(in: "After that we rented a tandem bike"))
+        #expect(!WakeWord.mentioned(in: "What's on my calendar for Friday?"))
+    }
     func during(_ s: String, name: Bool = true) -> Interjection { Interjection.sort(s, stopPhrase: StopPhrase.standard, nameNeeded: name) }
     @Test func stopsWorkWithoutTheName() {
         for s in ["Stop.", "Stop! Stop!", "Stop it", "Okay, stop now", "No, stop", "Tandem, stop", "Tandem, cancel", "Tandem, never mind."] { #expect(during(s) == .stop, "\(s)") }

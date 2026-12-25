@@ -7,6 +7,7 @@ import TandemCore
 /// Add --overhear name.wav to start it with the wake word, instead of by opening voice mode,
 /// and --again name.wav to say it once more after voice mode has ended.
 /// --during a.wav b.wav is said while the first task runs, and --during2 while the second does.
+/// --clip 123 takes process 123, silenced, as the video that's playing, and --for 20 ends after 20 seconds.
 /// Whatever the recordings ask for really happens, so keep to "new conversation".
 @MainActor
 enum Rehearsal {
@@ -14,6 +15,10 @@ enum Rehearsal {
         files(after: "--rehearse").map { Recordings($0.map { [$0] }) }
     }()
     static let porch: Recordings? = files(after: "--during").map { Recordings([$0] + (files(after: "--during2").map { [$0] } ?? [])) } ?? files(after: "--overhear").map { Recordings([$0] + (files(after: "--again").map { [$0] } ?? [])) } ?? (listener == nil ? nil : Recordings([]))
+    static let clip: pid_t? = value(after: "--clip").flatMap { pid_t($0) }
+    private static func value(after flag: String) -> String? {
+        CommandLine.arguments.firstIndex(of: flag).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
+    }
     private static func files(after flag: String) -> [String]? {
         guard let i = CommandLine.arguments.firstIndex(of: flag) else { return nil }
         return Array(CommandLine.arguments[(i + 1)...].prefix { $0.hasSuffix(".wav") })
@@ -62,7 +67,8 @@ enum Rehearsal {
         Task {
             if CommandLine.arguments.contains("--overhear") { session.preferences.wakeWord = true } else { session.listen() }
             // Finished once every recording was used and Tandem has either listened again or stopped.
-            while let l = listener, !(l.usedAll && (l.opened > l.total || l.total > 0 && !session.talking && session.phase == .idle)) { try? await Task.sleep(for: .milliseconds(100)) }
+            if let s = value(after: "--for").flatMap(Double.init) { try? await Task.sleep(for: .seconds(s)) }
+            else { while let l = listener, !(l.usedAll && (l.opened > l.total || l.total > 0 && !session.talking && session.phase == .idle)) { try? await Task.sleep(for: .milliseconds(100)) } }
             // --linger waits longer first, to see an answer leave by itself.
             if CommandLine.arguments.contains("--linger") { try? await Task.sleep(for: .seconds(5)) }
             try? await Task.sleep(for: .seconds(1.5))
@@ -92,7 +98,7 @@ final class Recordings: Listener, @unchecked Sendable {
     var isOpen: Bool { feeding != nil }
 
     override func authorize(_ model: SpeechModel) async -> Bool { true }
-    override func start(_ model: SpeechModel, onText: @escaping @Sendable (String) -> Void, onSound: @escaping @Sendable (Float, Double) -> Void) throws {
+    override func start(_ model: SpeechModel, overSound: Bool, onText: @escaping @Sendable (String) -> Void, onSound: @escaping @Sendable (Float, Double) -> Void) throws {
         stop()
         opened += 1
         heard = []
@@ -119,6 +125,7 @@ final class Recordings: Listener, @unchecked Sendable {
         }
     }
     override func forgetSilence() { if heard.count > 32000 { heard.removeFirst(heard.count - 16000) } }
+    override func keepLast(_ seconds: Double) { if heard.count > Int(16000 * seconds) { heard.removeFirst(heard.count - Int(16000 * seconds)) } }
     override func forgetEverything() { heard = [] }
     override func recording() -> [Float] { heard }
     override func stop() { feeding?.cancel(); feeding = nil }
