@@ -32,6 +32,8 @@ struct Cloud: View {
     enum Mood: Equatable { case still, listening(Double), working }
     var image: NSImage
     var mood: Mood = .still
+    /// How loudly you're speaking while it works.
+    var murmur = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -46,9 +48,9 @@ struct Cloud: View {
         .accessibilityHidden(true)
     }
     private var picture: some View { Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
-    private var voice: Double { if case .listening(let v) = mood { v } else { 0 } }
+    private var voice: Double { if case .listening(let v) = mood { v } else { murmur } }
     /// Barely there while the microphone is open, brighter with your voice.
-    private var glow: Double { if case .listening(let v) = mood { 0.18 + v * 0.72 } else { 0 } }
+    private var glow: Double { if case .listening(let v) = mood { 0.18 + v * 0.72 } else { murmur > 0.05 ? 0.18 + murmur * 0.72 : 0 } }
 }
 
 /// Like something hanging from a parachute. The amount eases in and out, so it never jerks.

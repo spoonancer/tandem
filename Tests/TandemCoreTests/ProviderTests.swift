@@ -60,6 +60,12 @@ import Testing
         await #expect(throws: CancellationError.self) { try await ai.send("x", jpeg: try await box.begin()) }
         #expect(hands.performed == [.type("a")])
         #expect(api.requests.count == 1)
+        // A correction then carries on in the same conversation, with every tool call answered.
+        hands.onPerform = nil
+        #expect(try await ai.send(Interjection.prompt(for: "no, c", during: "x"), jpeg: try await box.begin()) == "never")
+        let sent = api.requests[1]["messages"] as! [JSON]
+        #expect(sent.map { $0["role"] as! String } == ["system", "user", "assistant", "tool", "assistant", "user"])
+        #expect(sent[3]["tool_call_id"] as? String == "c1")
     }
 
     @Test func keepsOnlyNewestPictures() {
@@ -148,7 +154,11 @@ struct CodexTests {
         print("CODEX STOP TOOK", Date().timeIntervalSince(stopped), "still running:", c.isRunning)
         #expect(hands.performed == [.type("a")])
         hands.onPerform = nil
-        if c.isRunning { #expect(try await c.send("again", jpeg: try await box.begin()) == "Back again.") }
+        #expect(c.isRunning)
+        #expect(try await c.send(Interjection.prompt(for: "no, the other tab", during: "type"), jpeg: try await box.begin()) == "Back again.")
+        let last = String(decoding: try JSONSerialization.data(withJSONObject: api.requests.last!["input"]!), as: UTF8.self)
+        print("CODEX CORRECTION remembers the task:", last.contains("function_call_output"), "has the correction:", last.contains("the other tab"))
+        #expect(last.contains("\"text\":\"type\"") && last.contains("function_call_output") && last.contains("the other tab"))
     }
 
     /// Codex still lists its own file tool. It must not be able to write.

@@ -211,6 +211,7 @@ struct SpeechSection: View {
             if let p = preferences.wakeProblem { Text(p).foregroundStyle(.red) }
             TextField(text: $preferences.stopPhrase, prompt: Text("Off")) { Text("Stop when I say"); Text("Ends voice mode and hides Tandem, which keeps running. “Stop listening” always works too.") }
             if let p = StopPhrase.problem(with: preferences.stopPhrase) { Text(p).foregroundStyle(.red) }
+            Toggle(isOn: $preferences.nameWhileWorking) { Text("Say “Tandem” to interrupt a task"); Text("In voice mode, you can correct a task or line up the next one while it runs. Turn this off to do it without the name, but then anyone talking nearby can too. “Stop” never needs it.") }
             Toggle("Start listening when the bar opens", isOn: $preferences.listenOnOpen)
             Toggle("Read replies aloud", isOn: $preferences.speakReplies)
         } header: { Text("Voice") } footer: {

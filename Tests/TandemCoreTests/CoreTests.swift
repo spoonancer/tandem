@@ -222,6 +222,28 @@ struct ParsingTests {
     @Test func ignoresTalkThatIsNotForIt() {
         for other in ["", "Hey", "We rented a tandem bike", "Random thoughts", "Phantom", "Tan lines", "Ten them", "Hello there", "The Tandem app", "Tandoori", "Tantrum", "!!!"] { #expect(WakeWord.request(in: other) == nil, "\(other)") }
     }
+    func during(_ s: String, name: Bool = true) -> Interjection { Interjection.sort(s, stopPhrase: StopPhrase.standard, nameNeeded: name) }
+    @Test func stopsWorkWithoutTheName() {
+        for s in ["Stop.", "Stop! Stop!", "Stop it", "Okay, stop now", "No, stop", "Tandem, stop", "Tandem, cancel", "Tandem, never mind."] { #expect(during(s) == .stop, "\(s)") }
+        for s in ["Stop listening", "Pause listening.", "Tandem, stop listening"] { #expect(during(s) == .stopListening, "\(s)") }
+    }
+    @Test func otherVoicesCannotSteerIt() {
+        for s in ["", "No, the other tab", "Then open my calendar", "Never mind", "Cancel", "Yes", "We should stop at the shop", "Don't stop", "I rented a tandem", "…"] { #expect(during(s) == .ignored, "\(s)") }
+        #expect(during("Tandem?") == .attention)
+    }
+    @Test func tellsCorrectionsFromWhatComesNext() {
+        #expect(during("Tandem, no, the other tab.") == .correction("No, the other tab"))
+        #expect(during("Tandem, next tab") == .correction("Next tab"))
+        #expect(during("Tandem, don't stop at the first one") == .correction("Don't stop at the first one"))
+        #expect(during("Tandem, then open my calendar.") == .next("Open my calendar"))
+        for s in ["And then, check the weather", "After that check the weather", "Next, check the weather", "When you're done, check the weather", "Once that’s done check the weather"] {
+            #expect(during("Tandem, " + s) == .next("Check the weather"), "\(s)")
+            #expect(during(s, name: false) == .next("Check the weather"), "\(s)")
+        }
+        #expect(during("Tandem, start over") == .next("Start over"))
+        #expect(during("No, the other tab", name: false) == .correction("No, the other tab"))
+        #expect(during("Tandem, then") == .correction("Then"))
+    }
     @Test func stopPhraseEndsVoiceMode() {
         for said in ["Pause listening.", "pause listening", "PAUSE, LISTENING!", "Okay, pause listening", "Please pause listening now.", "Tandem, pause listening.", "Hey Tandem, pause listening please", "Paused listening.", "Pause listenin"] {
             #expect(StopPhrase.matches(said, StopPhrase.standard), "\(said)")

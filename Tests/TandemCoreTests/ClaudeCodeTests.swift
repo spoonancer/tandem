@@ -155,7 +155,11 @@ struct ClaudeCodeTests {
         print("STOP TOOK", Date().timeIntervalSince(stopped), "still running:", claude.isRunning)
         #expect(hands.performed == [.type("a")])
         hands.onPerform = nil
-        if claude.isRunning { #expect(try await claude.send("again", jpeg: try await box.begin()) == "Back again.") }
+        #expect(claude.isRunning)
+        #expect(try await claude.send(Interjection.prompt(for: "no, the other tab", during: "type"), jpeg: try await box.begin()) == "Back again.")
+        let last = String(decoding: try JSONSerialization.data(withJSONObject: api.requests.last!["messages"]!), as: UTF8.self)
+        print("CLAUDE CORRECTION TOOLS remembers the task:", last.contains("tool_use"), "has the correction:", last.contains("the other tab"))
+        #expect(last.contains("\"text\":\"type\"") && last.contains("tool_use") && last.contains("the other tab"))
     }
 }
 

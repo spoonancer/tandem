@@ -6,13 +6,14 @@ import TandemCore
 /// --rehearse first.wav second.wav
 /// Add --overhear name.wav to start it with the wake word, instead of by opening voice mode,
 /// and --again name.wav to say it once more after voice mode has ended.
+/// --during a.wav b.wav is said while the first task runs, and --during2 while the second does.
 /// Whatever the recordings ask for really happens, so keep to "new conversation".
 @MainActor
 enum Rehearsal {
     static let listener: Recordings? = {
         files(after: "--rehearse").map { Recordings($0.map { [$0] }) }
     }()
-    static let porch: Recordings? = files(after: "--overhear").map { Recordings([$0] + (files(after: "--again").map { [$0] } ?? [])) } ?? (listener == nil ? nil : Recordings([]))
+    static let porch: Recordings? = files(after: "--during").map { Recordings([$0] + (files(after: "--during2").map { [$0] } ?? [])) } ?? files(after: "--overhear").map { Recordings([$0] + (files(after: "--again").map { [$0] } ?? [])) } ?? (listener == nil ? nil : Recordings([]))
     private static func files(after flag: String) -> [String]? {
         guard let i = CommandLine.arguments.firstIndex(of: flag) else { return nil }
         return Array(CommandLine.arguments[(i + 1)...].prefix { $0.hasSuffix(".wav") })
@@ -55,6 +56,7 @@ enum Rehearsal {
         let start = Date()
         func log(_ s: String) { print(String(format: "%5.2f ", Date().timeIntervalSince(start)) + s); fflush(stdout) }
         session.$phase.removeDuplicates().sink { log("\($0)") }.store(in: &watchers)
+        session.$status.removeDuplicates().sink { if !$0.isEmpty { log("  \($0)") } }.store(in: &watchers)
         session.$compact.removeDuplicates().sink { log($0 ? "icon only" : "bar open") }.store(in: &watchers)
         session.$written.map(\.isEmpty).removeDuplicates().sink { log($0 ? "nothing written" : "writing") }.store(in: &watchers)
         Task {

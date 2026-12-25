@@ -66,7 +66,18 @@ Apple's recognizer works right away. Settings can also download Parakeet v3 (abo
 
 In voice mode, Tandem is just its icon, glowing as you speak. When you pause, it gets to work and writes its answer under the icon. Then it listens again, so you can keep talking without clicking anything. To end voice mode, click the icon, press Esc or say "stop". Say "stop listening" or "pause listening" to end it and hide Tandem too. It also ends after three minutes without a word. While it's on, Tandem treats any speech it hears as a request, including other people's.
 
-"Pause listening" is your own phrase: change it under **Stop when I say** in Settings, or clear it to turn it off. "Stop listening" always works, and is easier for speech recognizers to hear. It works when it's all you say, so "what does pause listening do?" is still a request. If you put it another way, the AI can end voice mode for you. Tandem doesn't listen while it's working, so press Esc to interrupt it then.
+"Pause listening" is your own phrase: change it under **Stop when I say** in Settings, or clear it to turn it off. "Stop listening" always works, and is easier for speech recognizers to hear. It works when it's all you say, so "what does pause listening do?" is still a request. If you put it another way, the AI can end voice mode for you.
+
+In voice mode, Tandem keeps listening while it works:
+
+| Say | What happens |
+| --- | --- |
+| "Stop" | It drops the task, and anything waiting. |
+| "Stop listening" | The microphone goes off, and the task finishes. |
+| "Tandem, no, the other tab" | It pauses, then carries on with your correction. |
+| "Tandem, then open my calendar" | That waits, and runs next. "Next", "after that" and "when you're done" work too. |
+
+It does one task at a time. Only the two stops work without "Tandem", so other voices can't steer it; you can drop the name in Settings. If Tandem asks you to approve something, that still takes a click. It ignores the microphone while reading a reply aloud. Esc stops everything, as always.
 
 To start voice mode without a click, turn on **Start when I say "Tandem"** in Settings. Say "Tandem" and then your request, or both in one breath: "Tandem, open my calendar". It's off by default because the microphone has to stay on to hear you, and macOS shows its orange dot the whole time. What it hears is turned into text on your Mac and is dropped unless it starts with "Tandem".
 

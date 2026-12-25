@@ -52,7 +52,7 @@ struct BarView: View {
     }
 
     private var cloud: some View {
-        Cloud(image: Look.parachute, mood: mood)
+        Cloud(image: Look.parachute, mood: mood, murmur: session.isBusy ? min(session.level, 1) : 0)
             .frame(width: compact ? Self.iconSize : 34, height: compact ? Self.iconSize : 34)
             .shadow(color: .black.opacity(compact ? 0.22 : 0), radius: 5, y: 2)
             .scaleEffect(session.hovering && compact && !reduceMotion ? 1.07 : 1)

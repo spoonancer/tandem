@@ -37,6 +37,8 @@ public final class Codex: Assistant {
     private var words = ""
     private var lastMessage = ""
     private var stopping = false
+    /// Which interruption this is, so the time limit on one never cuts off a later request.
+    private var interruptions = 0
     private var onSignIn: ((String?) -> Void)?
     public var isRunning: Bool { process.isRunning }
 
@@ -137,10 +139,12 @@ public final class Codex: Assistant {
     public func interrupt() {
         guard !stopping else { return }
         stopping = true
+        interruptions += 1
+        let this = interruptions
         interruptTurn()
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if stopping, waiting != nil { close() }
+            if stopping, waiting != nil, this == interruptions { close() }
         }
     }
     private func interruptTurn() {

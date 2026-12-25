@@ -94,6 +94,8 @@ public final class ClaudeCode: Assistant {
     private let server: ToolServer
     private var waiting: CheckedContinuation<String, Error>?
     private var stopping = false
+    /// Which interruption this is, so the time limit on one never cuts off a later request.
+    private var interruptions = 0
     /// Nothing is sent until Claude Code has said which account it would use.
     private var cleared = false
     private var held: JSON?
@@ -160,10 +162,12 @@ public final class ClaudeCode: Assistant {
     public func interrupt() {
         guard waiting != nil, !stopping else { return }
         stopping = true
+        interruptions += 1
+        let this = interruptions
         write(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if stopping, waiting != nil { close() }
+            if stopping, waiting != nil, this == interruptions { close() }
         }
     }
 

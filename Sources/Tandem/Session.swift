@@ -40,16 +40,33 @@ final class Session: ObservableObject {
     var onWake: () -> Void = {}
 
     private let listener: Listener
-    /// Listens for the wake word, and for nothing else.
+    /// Listens for the wake word when nothing's happening, and for interruptions while a task runs in voice mode.
     private let porch: Listener
+    private enum Duty { case wake, task }
     private var porchEars = EndOfSpeech()
-    private var waiting = false
+    private var waiting: Duty?
+    /// Phrases being turned into text right now.
+    private var deciphering = 0
+    /// Until then, you've just said "Tandem", so what you say next is for it.
+    private var named = Date.distantPast
+    /// Tandem's own chimes aren't something you said.
+    private var chiming = Date.distantPast
+    /// Requests to run after this one.
+    private var queue: [String] = []
+    /// What you've said to change about the current request.
+    private var correction: String?
+    /// The AI has the request, so it can be interrupted.
+    private var sending = false
+    /// Answers from earlier requests in the same run, still to be shown.
+    private var answers: [String] = []
     private var porchHeard = Date()
     private var porchRound = 0
     private var watchers = Set<AnyCancellable>()
     private var lastHeard = Date()
     /// The AI understood that you want voice mode to end after this request.
-    private var ending = false
+    private var ending = false { didSet { if !ending { showsLastAnswer = false } } }
+    /// You asked for that yourself, mid-task, so the answer is still wanted.
+    private var showsLastAnswer = false
     /// Counts each time the microphone opens. Words that arrive late belong to an earlier request, and are dropped.
     private var round = 0
     private var pen: Task<Void, Never>?
@@ -80,6 +97,7 @@ final class Session: ObservableObject {
             toolbox?.onStopListening = { [weak self] in
                 guard let self, talking else { return false }
                 ending = true
+                tend()
                 return true
             }
         }
@@ -93,59 +111,115 @@ final class Session: ObservableObject {
         // Changing headphones or waking from sleep can stop the sound without a word.
         Timer.publish(every: 15, tolerance: 5, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             guard let self else { return }
-            if waiting, Date().timeIntervalSince(porchHeard) > 5 { stopWaiting() }
+            if waiting != nil, Date().timeIntervalSince(porchHeard) > 5 { stopWaiting() }
             tend()
         }.store(in: &watchers)
     }
 
     private func tend() {
-        let should = preferences.wakeWord && !talking && !isBusy && phase != .listening
+        let should: Duty? = talking && isBusy && !ending ? .task : preferences.wakeWord && !talking && !isBusy && phase != .listening ? .wake : nil
         guard should != waiting else { return }
-        guard should else { return stopWaiting() }
-        waiting = true
-        porchRound += 1
+        stopWaiting()
+        guard let should else { return }
+        waiting = should
         let round = porchRound
         Task {
             let model = preferences.speech.isDownloaded(preferences.speechModel) ? preferences.speechModel : .apple
             guard await porch.authorize(model) else {
+                guard should == .wake else { return }
                 preferences.wakeWord = false
                 preferences.wakeProblem = "Turn on Hear you below first, then switch this on again."
                 return
             }
-            guard waiting, round == porchRound else { return }
+            guard waiting == should, round == porchRound else { return }
             porchEars = Self.freshEars
             porchHeard = Date()
             // Only records. Nothing is turned into text until there's been a phrase.
             do { try porch.start(.parakeet, onText: { _ in }, onSound: { rms, seconds in Task { @MainActor in if round == self.porchRound { self.overhear(rms, seconds, model) } } }) }
-            catch { waiting = false }  // no microphone right now; the timer tries again
+            catch { waiting = nil }  // no microphone right now; the timer tries again
         }
     }
     private static var freshEars: EndOfSpeech { var e = EndOfSpeech(); e.pause = 0.6; e.patience = .infinity; return e }
 
     private func stopWaiting() {
-        guard waiting else { return }
-        waiting = false
+        guard waiting != nil else { return }
+        if waiting == .task { level = 0 }
+        waiting = nil
         porchRound += 1
+        deciphering = 0
+        named = .distantPast
         porch.stop()
         porch.forgetEverything()
+        porchEars = Self.freshEars
     }
 
     private func overhear(_ rms: Float, _ seconds: Double, _ model: SpeechModel) {
-        guard waiting else { return }
+        guard let duty = waiting else { return }
         porchHeard = Date()
+        // Replies read aloud would sound like someone talking to it.
+        guard !voice.isSpeaking, Date() > chiming else { porchEars = Self.freshEars; level = 0; return porch.forgetEverything() }
+        if duty == .task { follow(rms) }
         let verdict = porchEars.add(rms, seconds: seconds)
         if !porchEars.spoke { return porch.forgetSilence() }
         guard verdict == .finished else { return }
         let phrase = porch.recording(), round = porchRound
         porch.forgetEverything()
         porchEars = Self.freshEars
-        // Long talk isn't a request, and neither is Tandem's own voice.
-        guard phrase.count < 16000 * 20, !voice.isSpeaking else { return }
+        // Long talk isn't a request.
+        guard phrase.count < 16000 * 20 else { return }
+        deciphering += 1
         Task {
-            let text = model == .apple ? await Listener.appleText(phrase) : (try? await preferences.speech.transcriber(model).transcribe(phrase)) ?? ""
-            guard waiting, round == porchRound, let request = WakeWord.request(in: Transcript.clean(text)) else { return }
-            wake(request)
+            let raw = model == .apple ? await Listener.appleText(phrase) : (try? await preferences.speech.transcriber(model).transcribe(phrase)) ?? ""
+            guard waiting == duty, round == porchRound else { return }
+            deciphering -= 1
+            let text = Transcript.clean(raw)
+            if duty == .task { interject(text) } else if let request = WakeWord.request(in: text) { wake(request) }
         }
+    }
+
+    // MARK: speaking while it works
+
+    /// Never two tasks at once, since they'd share one mouse and keyboard. What you say stops, corrects or follows the current one.
+    private func interject(_ text: String) {
+        guard isBusy, !text.isEmpty else { return }
+        let what = Interjection.sort(text, stopPhrase: preferences.stopPhrase, nameNeeded: preferences.nameWhileWorking && Date() > named)
+        guard what != .ignored else { return }
+        named = .distantPast
+        lastHeard = Date()
+        switch what {
+        case .ignored: break
+        case .stop: cancelWork()
+        case .stopListening:
+            ending = true
+            showsLastAnswer = true
+            tend()
+        case .attention:
+            named = Date().addingTimeInterval(8)
+            chime("Pop")
+        case .next(let request):
+            queue.append(request)
+            status = "Next: \(request)"
+        case .correction(let said):
+            // Approving something takes a click, never a voice.
+            if case .asking = phase, ["yes", "yeah", "yep", "ok", "okay", "sure", "allow", "allow it", "go ahead", "do it"].contains(said.lowercased().trimmingCharacters(in: .punctuationCharacters)) { return }
+            correction = correction.map { $0 + ". " + said } ?? said
+            status = "Changing that"
+            // Nothing more is clicked for the old idea. The AI winds down, then hears the correction.
+            toolbox?.end()
+            if sending { assistant?.interrupt() }
+            reply(false)
+        }
+    }
+
+    private func chime(_ name: String) {
+        chiming = Date().addingTimeInterval(0.35)
+        NSSound(named: name)?.play()
+    }
+
+    /// If you're in the middle of saying something as the task ends, let you finish.
+    private func hearOut() async {
+        let limit = Date().addingTimeInterval(5)
+        while waiting == .task, porchEars.spoke || deciphering > 0, Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func wake(_ request: String) {
@@ -284,9 +358,7 @@ final class Session: ObservableObject {
 
     private func sound(_ rms: Float, _ seconds: Double) {
         guard phase == .listening, status.isEmpty else { return }
-        // Quick to brighten, slow to fade, so the glow follows your voice without flickering.
-        let now = Double(min(1, max(0, rms - 0.008) * 11))
-        level += (now - level) * (now > level ? 0.5 : 0.12)
+        follow(rms)
         guard hearing != .apple else { return }
         if !ears.spoke { listener.forgetSilence() }
         switch ears.add(rms, seconds: seconds) {
@@ -294,6 +366,12 @@ final class Session: ObservableObject {
         case .finished: finishListening()
         case .nobody: stopListening(); hearAgain()
         }
+    }
+
+    /// Quick to brighten, slow to fade, so the glow follows your voice without flickering.
+    private func follow(_ rms: Float) {
+        let now = Double(min(1, max(0, rms - 0.008) * 11))
+        level += (now - level) * (now > level ? 0.5 : 0.12)
     }
 
     private func waitForSilence(_ seconds: Double) {
@@ -393,26 +471,40 @@ final class Session: ObservableObject {
         if spoken, StopPhrase.matches(text, preferences.stopPhrase) { return pauseListening() }
         stopListening()
         if !spoken { stopTalking() }
-        if !talking { expand() }
         draft = ""
+        ending = false
+        queue = []
+        answers = []
+        if LocalCommand.parse(text) == .stop {
+            if !talking { expand() }
+            heard = text
+            phase = .idle
+            stopTalking()
+            if spoken { compact = true }
+            return
+        }
+        run(text, hands, toolbox)
+    }
+
+    private func run(_ text: String, _ hands: MacHands, _ toolbox: Toolbox) {
+        if !talking { expand() }
         heard = text
         steps = 0
-        ending = false
+        correction = nil
         releaseKeyboard()
         hands.pointer.hide()
 
         let command = LocalCommand.parse(text)
         switch command {
-        case .stop: phase = .idle; stopTalking(); if spoken { compact = true }; return
-        case .newConversation: newConversation(); phase = .done("New conversation."); shrinkSoon(); return
+        case .stop: phase = .idle; settle(); return
+        case .newConversation: newConversation(); phase = .done("New conversation."); settle(); return
         default: break
         }
         guard Permission.control.granted else { return needs("Turn on Accessibility for Tandem first.") }
 
         phase = .working
         work = Task {
-            var quiet = false
-            defer { if !quiet { shrinkSoon() } }
+            defer { settle() }
             do {
                 switch command {
                 case .scroll(let d, let n):
@@ -431,25 +523,72 @@ final class Session: ObservableObject {
                 if let problem = await preferences.problem() { return needs(problem) }
                 // After a break, start clean instead of dragging along old screenshots.
                 if Date().timeIntervalSince(lastUsed) > 600 || requests >= 25 { newConversation() }
-                status = "Looking"
-                hands.begin()
-                defer { toolbox.end(); hands.letGo() }
                 toolbox.policy = RiskPolicy(askAboutEverything: preferences.askAboutEverything)
-                let picture = try await toolbox.begin()
-                try Task.checkCancellation()
-                status = "Thinking"
-                let assistant = try await assistant(toolbox)
-                requests += 1
-                let reply = try await assistant.send(text, jpeg: picture)
+                var request = text, prompt = text, reply = ""
+                // Once, and again for each time you correct it.
+                repeat {
+                    if let said = correction {
+                        correction = nil
+                        prompt = Interjection.prompt(for: said, during: request)
+                        request += ". Then the user added: " + said
+                    }
+                    do { reply = try await attempt(prompt, hands, toolbox) } catch { if correction == nil || Task.isCancelled { throw error } }
+                    try Task.checkCancellation()
+                } while correction != nil
                 lastUsed = Date()
-                // If it did something else too, show what. Otherwise its "I've stopped" adds nothing.
-                if ending, talking { ending = false; quiet = true; return pauseListening(after: steps > 0 && !reply.isEmpty ? reply : nil) }
                 phase = .done(reply.isEmpty ? "Done." : reply)
                 if preferences.speakReplies { voice.speak(AVSpeechUtterance(string: reply)) }
             } catch {
                 if Task.isCancelled || error is CancellationError { phase = .done("Stopped.") } else { fail(friendly(error)) }
             }
         }
+    }
+
+    /// Takes a fresh picture and asks the AI. Its tools close again as soon as this ends.
+    private func attempt(_ prompt: String, _ hands: MacHands, _ toolbox: Toolbox) async throws -> String {
+        status = "Looking"
+        hands.begin()
+        defer { toolbox.end(); hands.letGo() }
+        let picture = try await toolbox.begin()
+        try Task.checkCancellation()
+        status = "Thinking"
+        let assistant = try await assistant(toolbox)
+        // You may have spoken up already. Don't send what's out of date.
+        if correction != nil { throw CancellationError() }
+        requests += 1
+        sending = true
+        defer { sending = false }
+        let reply = try await assistant.send(prompt, jpeg: picture)
+        sending = false
+        await hearOut()
+        return reply
+    }
+
+    /// After each request: the next one in line, or show how it went.
+    private func settle() {
+        // Too late to change it, so it's a request of its own.
+        if let c = correction { correction = nil; queue.insert(c, at: 0) }
+        if case .failed(let why) = phase {
+            if let next = queue.first { phase = .failed(why + " I didn’t start “\(next)”.") }
+            queue = []
+            answers = []
+            ending = false
+            return shrinkSoon()
+        }
+        if !queue.isEmpty, let hands, let toolbox {
+            if case .done(let text) = phase { answers.append(text) }
+            return run(queue.removeFirst(), hands, toolbox)
+        }
+        let wasLast = answers.isEmpty
+        if case .done(let text) = phase { answers.append(text) }
+        if !answers.isEmpty { phase = .done(answers.joined(separator: "\n")) }
+        let all = answers.joined(separator: "\n")
+        answers = []
+        guard ending, talking else { ending = false; return shrinkSoon() }
+        // If it did something too, show what. Otherwise the AI's "I've stopped listening" adds nothing.
+        let show = showsLastAnswer || steps > 0 || !wasLast
+        ending = false
+        pauseListening(after: show && !all.isEmpty ? all : nil)
     }
 
     private func needs(_ message: String) { fail(message); openSettings() }
@@ -490,7 +629,7 @@ final class Session: ObservableObject {
     private func ask(_ what: String) async -> Bool {
         guard !Task.isCancelled else { return false }
         expand()
-        NSSound(named: "Tink")?.play()
+        chime("Tink")
         // An unanswered question is a no.
         let expiry = Task { try? await Task.sleep(for: .seconds(180)); if !Task.isCancelled { reply(false) } }
         defer { expiry.cancel() }
@@ -508,6 +647,13 @@ final class Session: ObservableObject {
         stopTalking()
         voice.stopSpeaking(at: .immediate)
         stopListening()
+        cancelWork()
+    }
+
+    /// Drops the current request and anything waiting behind it. In voice mode, Tandem keeps listening.
+    private func cancelWork() {
+        queue = []
+        correction = nil
         // The toolbox closes first, so nothing else is clicked while the AI winds down.
         toolbox?.end()
         assistant?.interrupt()

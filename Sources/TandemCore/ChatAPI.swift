@@ -49,10 +49,22 @@ public final class ChatAPI: Assistant {
         current = task
         defer { current = nil }
         do { return try await task.value } catch {
-            // Drop the unfinished exchange, so the next request starts from a conversation that makes sense.
+            // An interrupted request is remembered, so a correction can carry on from it.
+            if task.isCancelled { closeOff(); throw CancellationError() }
+            // Drop a failed exchange, so the next request starts from a conversation that makes sense.
             messages.removeSubrange(start...)
-            throw task.isCancelled ? CancellationError() : error
+            throw error
         }
+    }
+    /// Leaves a conversation every server accepts: each tool call has an answer, and the last word is the assistant's.
+    private func closeOff() {
+        if let i = messages.lastIndex(where: { $0["role"] as? String == "assistant" }), let calls = messages[i]["tool_calls"] as? [JSON] {
+            let answered = messages[(i + 1)...].compactMap { $0["tool_call_id"] as? String }
+            for id in calls.map({ $0["id"] as? String ?? "" }) where !answered.contains(id) {
+                messages.append(["role": "tool", "tool_call_id": id, "content": "The user interrupted. This may have been done only in part."])
+            }
+        }
+        messages.append(["role": "assistant", "content": "(Interrupted by the user.)"])
     }
     public func interrupt() { current?.cancel() }
     public func close() { current?.cancel() }

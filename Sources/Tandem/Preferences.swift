@@ -22,6 +22,8 @@ final class Preferences: ObservableObject {
     /// Off by default, because the microphone has to stay on to hear it.
     @Published var wakeWord: Bool { didSet { if Rehearsal.listener == nil { store.set(wakeWord, forKey: "wakeWord") }; if wakeWord { wakeProblem = nil } } }
     @Published var wakeProblem: String?
+    /// While a task runs, only "stop" works without "Tandem" first. On by default, so other voices can't steer it.
+    @Published var nameWhileWorking: Bool { didSet { store.set(nameWhileWorking, forKey: "nameWhileWorking") } }
     /// Saying this ends voice mode. Empty means only "stop" does.
     @Published var stopPhrase: String { didSet { store.set(stopPhrase, forKey: "stopPhrase") } }
     @Published var speakReplies: Bool { didSet { store.set(speakReplies, forKey: "speakReplies") } }
@@ -45,7 +47,7 @@ final class Preferences: ObservableObject {
     private var cancelSignIn: (() -> Void)?
 
     init() {
-        store.register(defaults: ["listenOnOpen": true, "showInDock": true])
+        store.register(defaults: ["listenOnOpen": true, "showInDock": true, "nameWhileWorking": true])
         provider = Provider(rawValue: store.string(forKey: "provider") ?? "") ?? .claude
         chosenModels = store.dictionary(forKey: "models") as? [String: String] ?? [:]
         addresses = store.dictionary(forKey: "addresses") as? [String: String] ?? [:]
@@ -56,6 +58,7 @@ final class Preferences: ObservableObject {
         allowClaudeBilling = store.bool(forKey: "allowClaudeBilling")
         listenOnOpen = store.bool(forKey: "listenOnOpen")
         wakeWord = store.bool(forKey: "wakeWord")
+        nameWhileWorking = store.bool(forKey: "nameWhileWorking")
         stopPhrase = store.string(forKey: "stopPhrase") ?? StopPhrase.standard
         speakReplies = store.bool(forKey: "speakReplies")
         showInDock = store.bool(forKey: "showInDock")
